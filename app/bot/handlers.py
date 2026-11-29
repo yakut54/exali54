@@ -23,6 +23,7 @@ async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
     mid, old_text = extract_msg_body(payload)
     if not isinstance(data, str):
         return
+    data = "screen:calc" if data == "screen:dist" else data
     if cb_id:
         toast = f"✅ {TAX_LABELS.get(data.removeprefix('tax:'), '')}" if data.startswith("tax:") else "⏳"
         asyncio.create_task(max_client.answer_callback(cb_id, notification=toast))
@@ -36,9 +37,6 @@ async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
     elif data in ("screen:home", "screen:calc"):
         await clear_user_state(user_id)
         await edit_or_send(chat_id, user_id, mid, screen_text(data.removeprefix("screen:"), tax), main_menu_keyboard() if data == "screen:home" else back_to_home_keyboard(), max_client)
-    elif data == "screen:dist":
-        await set_user_state(user_id, "wait_dist")
-        await edit_or_send(chat_id, user_id, mid, screen_text("dist", tax), back_to_home_keyboard(), max_client)
     elif data == "screen:tax":
         await edit_or_send(chat_id, user_id, mid, screen_text("tax", tax), tax_modes_keyboard(tax), max_client)
     elif data.startswith("tax:"):
@@ -120,19 +118,16 @@ async def handle_update(payload: dict, max_client: MaxClient) -> None:
             await send_fresh_menu(cid, uid, await run_broadcast(raw_text, max_client), admin_keyboard(free_beta), max_client)
         elif extract_image_urls(payload):
             await send_fresh_menu(cid, uid, "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.\n\nЕсли это скриншот заявки или ИНН, пришли текст — я сразу помогу.", keep_result_menu_keyboard(), max_client)
-        elif st.get("state") == "wait_dist" and raw_text:
-            reply_text, kb = await build_calc_reply(uid, raw_text, tax, in_dist_mode=True)
-            await send_fresh_menu(cid, uid, reply_text, kb, max_client)
         elif raw_text:
             if st.get("state") == "wait_inn" and is_order_text(raw_text):
                 await clear_user_state(uid)
-                reply_text, kb = await build_calc_reply(uid, raw_text, tax, in_dist_mode=st.get("state") == "wait_dist")
+                reply_text, kb = await build_calc_reply(uid, raw_text, tax)
             elif st.get("state") == "wait_inn" or is_inn_text(raw_text):
                 if st.get("state") == "wait_inn":
                     await clear_user_state(uid)
                 reply_text, kb = await build_inn_reply(uid, raw_text)
             else:
-                reply_text, kb = await build_calc_reply(uid, raw_text, tax, in_dist_mode=st.get("state") == "wait_dist")
+                reply_text, kb = await build_calc_reply(uid, raw_text, tax)
             await send_fresh_menu(cid, uid, reply_text, kb, max_client)
         elif isinstance((body := (payload.get("message") or {}).get("body")), dict) and isinstance(body.get("attachments"), list) and body["attachments"]:
             await send_fresh_menu(cid, uid, "🎙 Голосовые, файлы и стикеры пока не читаю.\nПришли маршрут, ставку или ИНН текстом — я помогу.", keep_result_menu_keyboard(), max_client)

@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from services.parser import _normalize_rate, _rate_hint
+from services.parser import _normalize_rate, _rate_hint, extract_two_cities
 from services.cities_dict import has_known_cities, normalize_city_name
 
 
@@ -33,6 +33,16 @@ class RateHintTests(unittest.TestCase):
         self.assertEqual(normalize_city_name("улан уде"), "Улан-Удэ")
         self.assertEqual(normalize_city_name("мхч"), "Махачкала")
         self.assertTrue(has_known_cities("тайшет вилюйск"))
+
+    def test_requested_route_and_rate_cases(self):
+        self.assertEqual(extract_two_cities("вилюйск тында"), ("Вилюйск", "Тында"))
+        self.assert_rate("тайшет айхал 200", 200)
+        self.assert_rate("урюпинск тойбохой 750 тыс наличным", 750)
+        self.assert_rate("калининград мхч 80 ндс", 80)
+        self.assertEqual(
+            _normalize_rate(Decimal("750"), "total", None, None, [], "урюпинск тойбохой 750 тыс наличным"),
+            Decimal("750000"),
+        )
 
 
 if __name__ == "__main__":

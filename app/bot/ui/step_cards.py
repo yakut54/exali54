@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from bot.ui.screens import fmt_money, vat_tag
 from services.calculations.calc_parse import max_carrier_breakeven
+from services.calculations.calculator import rate_breakdown_by_vat
 from services.parser import ParsedOrder
 from services.users import TAX_LABELS
 
@@ -41,6 +42,14 @@ def format_need_client_rate_card(parsed: ParsedOrder, distance_km: int | None, d
     return "\n".join(details)
 
 
+def format_carrier_breakeven(tax_mode: str, client_rate: Decimal) -> str:
+    no_vat, with_vat = max_carrier_breakeven(tax_mode, client_rate)
+    limit = f"**{fmt_money(no_vat)} ₽** (без НДС)"
+    if with_vat is not None:
+        limit += f" / **{fmt_money(with_vat)} ₽** (с НДС)"
+    return f"Перевозчику без убытка до: {limit}"
+
+
 def format_need_carrier_rate_card(
     parsed: ParsedOrder, tax_mode: str, client_rate: Decimal,
     client_vat: bool | None, distance_km: int | None,
@@ -63,11 +72,17 @@ def format_need_carrier_rate_card(
             f"Для режима **{TAX_LABELS[tax_mode]}** беру ставку "
             f"**{vat_tag(client_vat)}**.",
         ])
-    no_vat, with_vat = max_carrier_breakeven(tax_mode, client_rate)
-    limit = f"**{fmt_money(no_vat)} ₽** (без НДС)"
-    if with_vat is not None:
-        limit += f" / **{fmt_money(with_vat)} ₽** (с НДС)"
-    details.extend(["", f"Перевозчику без убытка до: {limit}"])
+    breakdown = rate_breakdown_by_vat(client_rate, bool(client_vat), distance_km)
+    per_km = bool(distance_km)
+    details.extend([
+        "",
+        f"Без НДС: **{fmt_money(breakdown['no_vat'])} ₽**"
+        + (f" · **{breakdown['no_vat_per_km']:.1f} ₽/км**" if per_km else ""),
+        f"С НДС 22%: **{fmt_money(breakdown['with_vat'])} ₽**"
+        + (f" · **{breakdown['with_vat_per_km']:.1f} ₽/км**" if per_km else ""),
+        "",
+        format_carrier_breakeven(tax_mode, client_rate),
+    ])
     details.extend(["", "💬 **Теперь пришли ставку перевозчика** (например: `110 ип` или `120 с ндс`):"])
     if extra_notes:
         details.extend(f"⚠️ {note}" for note in extra_notes)

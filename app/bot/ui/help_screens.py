@@ -1,24 +1,18 @@
 HELP_INTRO = (
     "**❓ Как пользоваться ботом**\n"
     "Выбери раздел или просто пришли заявку текстом.\n\n"
-    "Я считаю маржу, проверяю ИНН, нахожу расстояние и собираю ТТН в PDF."
+    "Я считаю маржу и расстояние, проверяю ИНН и собираю ТТН в PDF."
 )
 
 HELP_SECTIONS: dict[str, str] = {
     "calc": (
-        "**🧮 Маржа и стоп-цена**\n"
+        "**🧮 Калькулятор рейса**\n"
         "Пришли маршрут и две ставки:\n"
         "`нск омск 20т 140 с ндс / 100 ип`\n\n"
         "Если известна только ставка клиента, я спрошу ставку перевозчика.\n"
         "Можно указать желаемую прибыль:\n`мск тлт 140 с ндс хочу 20к`\n\n"
+        "Расстояние и ₽/км:\n`Уссурийск Москва 750 тыс нал` или `спб мск`\n\n"
         "Можно просто переслать пост из чата — посчитаю и соберу объявление для поиска машины."
-    ),
-    "distance": (
-        "**🛣 Расстояние и ₽/км**\n"
-        "Пришли два города:\n`Уссурийск Москва`\n\n"
-        "Чтобы перевести сумму в ставку за километр:\n"
-        "`Уссурийск Москва 750 тыс наличными`\n\n"
-        "Покажу расстояние, сумму без НДС и с НДС 22%."
     ),
     "inn": (
         "**🛡 Проверка ИНН**\n"
@@ -47,11 +41,10 @@ def help_text(section: str | None = None) -> str:
 
 def help_menu_keyboard() -> list[list[dict]]:
     return [
-        [{"type": "callback", "text": "🧮 Маржа", "payload": "help:calc", "intent": "default"},
-         {"type": "callback", "text": "🛣 Расстояние", "payload": "help:distance", "intent": "default"}],
-        [{"type": "callback", "text": "🛡 ИНН", "payload": "help:inn", "intent": "default"},
-         {"type": "callback", "text": "📄 ТТН", "payload": "help:ttn", "intent": "default"}],
-        [{"type": "callback", "text": "⚙️ Налоги", "payload": "help:tax", "intent": "default"}],
+        [{"type": "callback", "text": "🧮 Калькулятор рейса", "payload": "help:calc", "intent": "default"},
+         {"type": "callback", "text": "🛡 ИНН", "payload": "help:inn", "intent": "default"}],
+        [{"type": "callback", "text": "📄 ТТН", "payload": "help:ttn", "intent": "default"},
+         {"type": "callback", "text": "⚙️ Налоговый режим", "payload": "help:tax", "intent": "default"}],
         [{"type": "callback", "text": "← В меню", "payload": "screen:home", "intent": "default"}],
     ]
 
