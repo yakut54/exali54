@@ -1,0 +1,96 @@
+import re
+from dataclasses import dataclass
+
+from services.channel.request_parser import ParsedChannelRequest
+
+
+@dataclass(frozen=True)
+class ChannelRequestValidation:
+    ok: bool
+    phone: str | None
+    missing_type: bool
+    missing_phone: bool
+    missing_content: bool
+    parse_failed: bool
+    message: str | None
+
+
+def normalize_phone(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    elif len(digits) == 10 and digits.startswith("9"):
+        digits = "7" + digits
+    if len(digits) != 11 or not digits.startswith("7"):
+        return None
+    return digits
+
+
+def format_phone(digits: str | None) -> str | None:
+    if not digits:
+        return None
+    return f"+7 {digits[1:4]} {digits[4:7]}-{digits[7:9]}-{digits[9:11]}"
+
+
+def _has_content(parsed: ParsedChannelRequest) -> bool:
+    return any(
+        (
+            parsed.from_city,
+            parsed.to_city,
+            parsed.cargo_name,
+            parsed.body_type,
+            parsed.vehicle_type,
+            parsed.weight_t,
+            parsed.cargo_date,
+            parsed.rate_value,
+            parsed.details,
+        )
+    )
+
+
+def validate_channel_request(parsed: ParsedChannelRequest | None) -> ChannelRequestValidation:
+    if parsed is None:
+        return ChannelRequestValidation(
+            ok=False,
+            phone=None,
+            missing_type=False,
+            missing_phone=False,
+            missing_content=True,
+            parse_failed=True,
+            message="Не смог разобрать заявку. Пришли её ещё раз, пожалуйста.",
+        )
+
+    phone = normalize_phone(parsed.phone)
+    missing_type = parsed.type not in ("cargo", "transport")
+    missing_phone = phone is None
+    missing_content = not _has_content(parsed)
+
+    if not any((missing_type, missing_phone, missing_content)):
+        return ChannelRequestValidation(
+            ok=True,
+            phone=phone,
+            missing_type=False,
+            missing_phone=False,
+            missing_content=False,
+            parse_failed=False,
+            message=None,
+        )
+
+    if missing_content:
+        message = "Не хватает сути заявки. Опиши груз или машину и отправь сообщение ещё раз."
+    elif missing_type:
+        message = "Не понял, это груз или транспорт? Уточни, пожалуйста."
+    else:
+        message = "Остался телефон. Пришли его отдельно или отправь заявку заново целиком."
+
+    return ChannelRequestValidation(
+        ok=False,
+        phone=phone,
+        missing_type=missing_type,
+        missing_phone=missing_phone,
+        missing_content=missing_content,
+        parse_failed=False,
+        message=message,
+    )
