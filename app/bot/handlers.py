@@ -164,7 +164,7 @@ async def _cb_admin(ctx: CallbackCtx) -> None:
 
 CallbackHandler = Callable[[CallbackCtx], Awaitable[None]]
 
-# Точное совпадение payload → обработчик.
+# Точное совпадение payload -> обработчик.
 _CALLBACK_EXACT: dict[str, CallbackHandler] = {
     "screen:home_new": _cb_home_new,
     "screen:help": _cb_help,
@@ -177,7 +177,7 @@ _CALLBACK_EXACT: dict[str, CallbackHandler] = {
     "ttn:force_last": _cb_ttn_finish,
 }
 
-# Префикс payload → обработчик (проверяются по порядку).
+# Префикс payload -> обработчик (проверяются по порядку).
 _CALLBACK_PREFIX: tuple[tuple[str, CallbackHandler], ...] = (
     ("help:", _cb_help_section),
     ("tax:", _cb_tax_set),
@@ -199,7 +199,7 @@ def _resolve_callback(data: str) -> CallbackHandler | None:
 async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
     cb = payload.get("callback")
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
-    if not isinstance(cb, dict) or chat_id is None or user_id is None:
+    if not isinstance(cb, dict) or chat_id is None or user_id is None or chat_id < 0:
         return
     cb_id = cb.get("callback_id") if isinstance(cb.get("callback_id"), str) else None
     data = cb.get("payload", "")
@@ -225,7 +225,7 @@ async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
 
 async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
-    if user_id is None:
+    if user_id is None or (chat_id is not None and chat_id < 0):
         return
     await clear_user_state(user_id)
     reply = await handle_driver_start(user_id, extract_start_payload(payload))
@@ -298,11 +298,14 @@ _COMMANDS: tuple[tuple[str, Callable[[MessageCtx], Awaitable[None]]], ...] = (
 )
 
 _UNSUPPORTED_PHOTO = (
-    "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.\n\n"
+    "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.
+
+"
     "Если это скриншот заявки или ИНН, пришли текст — я сразу помогу."
 )
 _UNSUPPORTED_ATTACHMENT = (
-    "🎙 Голосовые, файлы и стикеры пока не читаю.\nПришли маршрут, ставку или ИНН текстом — я помогу."
+    "🎙 Голосовые, файлы и стикеры пока не читаю.
+Пришли маршрут, ставку или ИНН текстом — я помогу."
 )
 
 
@@ -347,7 +350,7 @@ def _has_attachments(payload: dict) -> bool:
 
 async def _on_message_created(payload: dict, max_client: MaxClient) -> None:
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
-    if chat_id is None or user_id is None:
+    if chat_id is None or user_id is None or chat_id < 0:
         return
     tax = (await get_or_create_user(user_id))["tax_mode"]
     _, raw_text = extract_msg_body(payload)
