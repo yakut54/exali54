@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from config import settings
 from services.admin import (
@@ -15,7 +15,26 @@ from services.admin import (
     run_broadcast,
 )
 from services.channel.admins import can_publish_channel_posts, is_bot_admin, is_channel_admin
-from services.channel.publisher import ChannelConfigurationError
+from services.channel.publisher import ChannelConfigurationError, publish_channel_request
+from services.channel.request_flow import (
+    PreparedChannelRequest,
+    is_full_request_text,
+    parsed_from_context,
+    prepare_channel_request,
+    prepare_from_parsed,
+    request_context,
+    request_type_from_text,
+)
+from services.channel.store import (
+    claim_channel_request_for_publish,
+    complete_channel_publication,
+    create_channel_request,
+    delete_ready_channel_request,
+    fail_channel_publication,
+    get_channel_request,
+    record_channel_post,
+)
+from services.channel.validation import normalize_phone
 from services.calculations.calc_flow import build_calc_reply, start_recalc_carrier
 from services.calculations.calc_parse import format_cargo_post
 from services.distance import get_road_distance_km
@@ -48,6 +67,7 @@ from bot.ui.keyboards import (
     admin_keyboard,
     back_to_home_keyboard,
     channel_admin_keyboard,
+    channel_request_preview_keyboard,
     keep_result_menu_keyboard,
     main_menu_keyboard,
     tax_modes_keyboard,
@@ -224,6 +244,93 @@ async def _cb_cargo_post(ctx: CallbackCtx) -> None:
     await ctx.fresh(format_cargo_post(order, distance[0] if distance else None), keep_result_menu_keyboard())
 
 
+async def _finish_channel_request_preview(
+    ctx: MessageCtx,
+    prepared: PreparedChannelRequest,
+    raw_text: str,
+) -> None:
+    request_id = await create_channel_request(
+        ctx.user_id,
+        raw_text,
+        prepared.parsed,
+        prepared.formatted_text,
+        prepared.metrics,
+    )
+    await set_user_state(ctx.user_id, "wait_channel_request_preview", channel_request_id=request_id)
+    await ctx.fresh(prepared.formatted_text, channel_request_preview_keyboard(request_id))
+
+
+async def _publish_channel_request_callback(ctx: CallbackCtx, request_id: int) -> None:
+    request = await get_channel_request(request_id, ctx.user_id)
+    if not request:
+        await ctx.fresh("⚠️ Черновик заявки не найден.", back_to_home_keyboard())
+        return
+    if request["status"] == "published":
+        reply = "✅ Эта заявка уже опубликована."
+        if request.get("url"):
+            reply += f"\n{request['url']}"
+        await ctx.fresh(reply, keep_result_menu_keyboard())
+        return
+    if request["status"] == "publishing":
+        await ctx.fresh("⏳ Заявка уже публикуется.", keep_result_menu_keyboard())
+        return
+
+    claimed = await claim_channel_request_for_publish(request_id, ctx.user_id)
+    if not claimed:
+        await ctx.fresh("⚠️ Не удалось начать публикацию. Обновите превью и попробуйте снова.", back_to_home_keyboard())
+        return
+
+    try:
+        published = await publish_channel_request(ctx.client, request["formatted_text"])
+    except Exception:
+        await fail_channel_publication(request_id)
+        logger.exception("Failed to publish channel request %s", request_id)
+        await ctx.fresh(
+            "⚠️ Не удалось опубликовать заявку. Проверь логи сервера и попробуй позже.",
+            back_to_home_keyboard(),
+        )
+        return
+
+    try:
+        await complete_channel_publication(request_id, published.mid, published.url)
+        await record_channel_post(
+            kind=request["type"],
+            request_id=request_id,
+            admin_user_id=None,
+            mid=published.mid,
+            url=published.url,
+            text=request["formatted_text"],
+        )
+    except Exception:
+        logger.exception("Channel request %s was published but not saved", request_id)
+
+    await clear_user_state(ctx.user_id)
+    reply = "✅ Заявка опубликована в канале."
+    if published.url:
+        reply += f"\n{published.url}"
+    await ctx.fresh(reply, keep_result_menu_keyboard())
+
+
+async def _rewrite_channel_request_callback(ctx: CallbackCtx, request_id: int) -> None:
+    deleted = await delete_ready_channel_request(request_id, ctx.user_id)
+    if not deleted:
+        await ctx.fresh("⚠️ Эту заявку уже нельзя переписать.", keep_result_menu_keyboard())
+        return
+    await set_user_state(ctx.user_id, "wait_channel_request")
+    await ctx.fresh("Пришли заявку заново одним сообщением.", back_to_home_keyboard())
+
+
+async def _cb_channel_action(ctx: CallbackCtx) -> None:
+    parts = ctx.data.split(":")
+    if len(parts) != 3 or parts[0] != "channel" or not parts[2].isdigit():
+        return
+    request_id = int(parts[2])
+    if parts[1] == "publish":
+        await _publish_channel_request_callback(ctx, request_id)
+    elif parts[1] == "rewrite":
+        await _rewrite_channel_request_callback(ctx, request_id)
+
+
 async def _cb_admin(ctx: CallbackCtx) -> None:
     if ctx.data == "admin:channel_post":
         if not await can_publish_channel_posts(ctx.user_id, ctx.client):
@@ -257,6 +364,7 @@ _CALLBACK_PREFIX: tuple[tuple[str, CallbackHandler], ...] = (
     ("tax:", _cb_tax_set),
     ("calc:recalc:", _cb_recalc),
     ("calc:post:", _cb_cargo_post),
+    ("channel:", _cb_channel_action),
     ("admin:", _cb_admin),
 )
 
@@ -443,13 +551,91 @@ async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
     await ctx.fresh(reply, keep_result_menu_keyboard())
 
 
+async def _route_prepared_channel_request(
+    ctx: MessageCtx,
+    prepared: PreparedChannelRequest,
+    raw_text: str,
+) -> None:
+    validation = prepared.validation
+    if validation.parse_failed or validation.missing_content:
+        await set_user_state(ctx.user_id, "wait_channel_request")
+        await ctx.fresh(validation.message, back_to_home_keyboard())
+        return
+    if validation.missing_type:
+        await set_user_state(
+            ctx.user_id,
+            "wait_channel_request_type",
+            context=request_context(raw_text, prepared.parsed),
+        )
+        await ctx.fresh(validation.message, back_to_home_keyboard())
+        return
+    if validation.missing_phone:
+        await set_user_state(
+            ctx.user_id,
+            "wait_channel_request_phone",
+            context=request_context(raw_text, prepared.parsed),
+        )
+        await ctx.fresh(validation.message, back_to_home_keyboard())
+        return
+    await _finish_channel_request_preview(ctx, prepared, raw_text)
+
+
+async def _handle_channel_request_text(ctx: MessageCtx) -> None:
+    prepared = await prepare_channel_request(ctx.text)
+    await _route_prepared_channel_request(ctx, prepared, ctx.text)
+
+
+async def _handle_channel_request_phone(ctx: MessageCtx, state: dict) -> None:
+    raw_text, parsed = parsed_from_context(state.get("context"))
+    phone = normalize_phone(ctx.text)
+    if parsed is not None and phone is not None:
+        prepared = await prepare_from_parsed(replace(parsed, phone=phone))
+        await _route_prepared_channel_request(ctx, prepared, raw_text or ctx.text)
+        return
+    if is_full_request_text(ctx.text):
+        prepared = await prepare_channel_request(ctx.text)
+        await _route_prepared_channel_request(ctx, prepared, ctx.text)
+        return
+    await ctx.fresh(
+        "Не удалось распознать телефон. Пришли номер в формате +7 999 123-45-67 "
+        "или отправь заявку заново целиком.",
+        back_to_home_keyboard(),
+    )
+
+
+async def _handle_channel_request_type(ctx: MessageCtx, state: dict) -> None:
+    raw_text, parsed = parsed_from_context(state.get("context"))
+    request_type = request_type_from_text(ctx.text)
+    if parsed is not None and request_type is not None:
+        prepared = await prepare_from_parsed(replace(parsed, type=request_type))
+        await _route_prepared_channel_request(ctx, prepared, raw_text or ctx.text)
+        return
+    if is_full_request_text(ctx.text):
+        prepared = await prepare_channel_request(ctx.text)
+        await _route_prepared_channel_request(ctx, prepared, ctx.text)
+        return
+    await ctx.fresh("Напиши «Груз» или «Транспорт».", back_to_home_keyboard())
+
+
 async def _on_free_message(ctx: MessageCtx) -> None:
     """Не команда: состояние диалога решает, что делать с текстом, фото или вложением."""
     state = await get_user_state(ctx.user_id) or {}
     name, order_id = state.get("state"), state.get("order_id")
+    channel_request_id = state.get("channel_request_id")
     bot_admin = is_bot_admin(ctx.user_id)
 
-    if name == "wait_channel_admin_post" and await can_publish_channel_posts(ctx.user_id, ctx.client):
+    if name == "wait_channel_request":
+        await _handle_channel_request_text(ctx)
+    elif name == "wait_channel_request_phone":
+        await _handle_channel_request_phone(ctx, state)
+    elif name == "wait_channel_request_type":
+        await _handle_channel_request_type(ctx, state)
+    elif name == "wait_channel_request_preview" and channel_request_id:
+        await ctx.fresh(
+            "Проверь готовый пост. Нажми «Опубликовать в канал» или «Написать заново».",
+            channel_request_preview_keyboard(channel_request_id),
+        )
+    elif name == "wait_channel_admin_post" and await can_publish_channel_posts(ctx.user_id, ctx.client):
         await _handle_admin_channel_post(ctx)
     elif name == "wait_ttn_photo" and order_id:
         reply, kb = await handle_driver_photos(ctx.user_id, order_id, extract_image_urls(ctx.payload), ctx.client)

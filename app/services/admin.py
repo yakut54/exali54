@@ -115,14 +115,15 @@ async def publish_admin_channel_post(
                 """
                 INSERT INTO channel_posts (
                     kind, request_id, admin_user_id, channel_chat_id,
-                    channel_mid, text, attachments
+                    channel_mid, url, text, attachments
                 )
-                VALUES ($1, NULL, $2, $3, $4, $5, $6::jsonb)
+                VALUES ($1, NULL, $2, $3, $4, $5, $6, $7::jsonb)
                 """,
                 "admin",
                 user_id,
                 settings.MAX_CHANNEL_ID,
                 published.mid,
+                published.url,
                 text.strip(),
                 json.dumps(attachments, ensure_ascii=False),
             )

@@ -140,6 +140,27 @@ def admin_keyboard(free_beta: bool = True) -> list[list[dict]]:
     ]
 
 
+def channel_request_preview_keyboard(request_id: int) -> list[list[dict]]:
+    return [
+        [
+            {
+                "type": "callback",
+                "text": "✅ Опубликовать в канал",
+                "payload": f"channel:publish:{request_id}",
+                "intent": "positive",
+            }
+        ],
+        [
+            {
+                "type": "callback",
+                "text": "✏️ Написать заново",
+                "payload": f"channel:rewrite:{request_id}",
+                "intent": "default",
+            }
+        ],
+    ]
+
+
 def channel_admin_keyboard() -> list[list[dict]]:
     return [
         [

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS channel_requests (
         CHECK (status IN ('draft', 'ready', 'publishing', 'published', 'failed')),
     channel_chat_id BIGINT,
     channel_mid VARCHAR(128),
+    url TEXT,
     published_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -85,11 +86,15 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     admin_user_id BIGINT,
     channel_chat_id BIGINT NOT NULL,
     channel_mid VARCHAR(128) NOT NULL,
+    url TEXT,
     text TEXT NOT NULL,
     attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (channel_chat_id, channel_mid)
 );
+
+ALTER TABLE channel_requests ADD COLUMN IF NOT EXISTS url TEXT;
+ALTER TABLE channel_posts ADD COLUMN IF NOT EXISTS url TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_channel_posts_kind_created
     ON channel_posts(kind, created_at DESC);
