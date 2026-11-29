@@ -91,7 +91,35 @@ class CallbackCtx:
 
 
 async def _cb_home_new(ctx: CallbackCtx) -> None:
-    await send_home_screen(ctx.chat_id, ctx.user_id, ctx.mid, ctx.old_text, ctx.tax, ctx.client)
+    await send_home_screen(
+        ctx.chat_id,
+        ctx.user_id,
+        ctx.mid,
+        ctx.old_text,
+        ctx.tax,
+        ctx.client,
+        is_admin=ctx.user_id == settings.ADMIN_USER_ID,
+    )
+
+
+_CHANNEL_REQUEST_INTRO = (
+    "Опиши заявку одним сообщением.\n\n"
+    "Пример груза:\n"
+    "«Апельсины 20 тонн, Новосибирск — Якутск на завтра, "
+    "ставка 200 тыс, тел. 8-999-123-45-67»\n\n"
+    "Пример транспорта:\n"
+    "«Свободная фура 20т в Новосибирске, "
+    "готов ехать на Москву, 8-999-123-45-67»\n\n"
+    "Укажи телефон — он будет виден в посте.\n"
+    "Необязательные детали можно не указывать."
+)
+
+
+async def _cb_channel_request(ctx: CallbackCtx) -> None:
+    if ctx.user_id != settings.ADMIN_USER_ID:
+        return
+    await set_user_state(ctx.user_id, "wait_channel_request")
+    await ctx.fresh(_CHANNEL_REQUEST_INTRO, back_to_home_keyboard())
 
 
 async def _cb_help(ctx: CallbackCtx) -> None:
@@ -106,7 +134,11 @@ async def _cb_help_section(ctx: CallbackCtx) -> None:
 async def _cb_home_or_calc(ctx: CallbackCtx) -> None:
     await clear_user_state(ctx.user_id)
     screen = ctx.data.removeprefix("screen:")
-    kb = main_menu_keyboard() if screen == "home" else back_to_home_keyboard()
+    kb = (
+        main_menu_keyboard(is_admin=ctx.user_id == settings.ADMIN_USER_ID)
+        if screen == "home"
+        else back_to_home_keyboard()
+    )
     await ctx.edit(screen_text(screen, ctx.tax), kb)
 
 
@@ -179,6 +211,7 @@ CallbackHandler = Callable[[CallbackCtx], Awaitable[None]]
 # Точное совпадение payload -> обработчик.
 _CALLBACK_EXACT: dict[str, CallbackHandler] = {
     "screen:home_new": _cb_home_new,
+    "screen:channel_request": _cb_channel_request,
     "screen:help": _cb_help,
     "screen:home": _cb_home_or_calc,
     "screen:calc": _cb_home_or_calc,
@@ -250,7 +283,7 @@ async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
         chat_id,
         user_id,
         reply or screen_text("home", tax),
-        [] if reply else main_menu_keyboard(),
+        [] if reply else main_menu_keyboard(is_admin=user_id == settings.ADMIN_USER_ID),
         max_client,
         direct_uid=user_id,
     )
@@ -272,7 +305,10 @@ class MessageCtx:
 async def _cmd_start(ctx: MessageCtx) -> None:
     await clear_user_state(ctx.user_id)
     reply = await handle_driver_start(ctx.user_id, extract_start_payload(ctx.payload))
-    await ctx.fresh(reply or screen_text("home", ctx.tax), [] if reply else main_menu_keyboard())
+    await ctx.fresh(
+        reply or screen_text("home", ctx.tax),
+        [] if reply else main_menu_keyboard(is_admin=ctx.user_id == settings.ADMIN_USER_ID),
+    )
 
 
 async def _cmd_tax(ctx: MessageCtx) -> None:

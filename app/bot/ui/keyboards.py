@@ -9,8 +9,8 @@ TAX_SHORT_NAMES: dict[str, str] = {
 }
 
 
-def main_menu_keyboard() -> list[list[dict]]:
-    return [
+def main_menu_keyboard(is_admin: bool = False) -> list[list[dict]]:
+    rows = [
         [{"type": "callback", "text": "🧮 Калькулятор рейса", "payload": "screen:calc", "intent": "default"}],
         [
             {"type": "callback", "text": "🛡 ИНН", "payload": "screen:inn", "intent": "default"},
@@ -19,6 +19,19 @@ def main_menu_keyboard() -> list[list[dict]]:
         [{"type": "callback", "text": "⚙️ Налоговый режим", "payload": "screen:tax", "intent": "default"}],
         [{"type": "callback", "text": "❓ Как пользоваться", "payload": "screen:help", "intent": "default"}],
     ]
+    if is_admin:
+        rows.insert(
+            1,
+            [
+                {
+                    "type": "callback",
+                    "text": "📝 Опубликовать заявку",
+                    "payload": "screen:channel_request",
+                    "intent": "default",
+                }
+            ],
+        )
+    return rows
 
 
 def tax_modes_keyboard(current_mode: str) -> list[list[dict]]:

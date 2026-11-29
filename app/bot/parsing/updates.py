@@ -82,13 +82,19 @@ async def send_fresh_menu(
 
 
 async def send_home_screen(
-    chat_id: int | None, user_id: int, mid: str | None, old_text: str, tax_mode: str, max_client: MaxClient
+    chat_id: int | None,
+    user_id: int,
+    mid: str | None,
+    old_text: str,
+    tax_mode: str,
+    max_client: MaxClient,
+    is_admin: bool = False,
 ) -> None:
     await clear_user_state(user_id)
     if mid and old_text:
         asyncio.create_task(max_client.edit_message(mid, old_text, buttons=[]))
     text = screen_text("home", tax_mode)
-    resp = await max_client.send_message(chat_id, text, buttons=main_menu_keyboard())
+    resp = await max_client.send_message(chat_id, text, buttons=main_menu_keyboard(is_admin=is_admin))
     new_mid = ((resp.get("message") or {}).get("body") or {}).get("mid") if isinstance(resp, dict) else None
     await save_last_mid(user_id, new_mid, text)
 
