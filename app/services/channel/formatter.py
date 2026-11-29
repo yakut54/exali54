@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 from services.channel.dto import ParsedChannelRequest
@@ -18,8 +19,20 @@ def _safe(value: str, limit: int = 500) -> str:
 
 
 def _safe_block(value: str, limit: int = 1500) -> str:
-    lines = [_safe(line) for line in value.splitlines() if line.strip()]
-    return "\n".join(lines)[:limit]
+    raw_blocks = re.split(
+        r"\n\s*\n|(?=(?i:дополнительный\s+маршрут|свободн[аы]\s*\d+|свободен\s*\d+|\d+\)))",
+        value,
+    )
+    formatted = []
+    for block in raw_blocks:
+        lines = []
+        for raw_line in block.splitlines():
+            for part in re.split(r"(?<=[.!?])\s+", raw_line):
+                if part.strip():
+                    lines.append(_safe(part))
+        if lines:
+            formatted.append("\n".join(lines))
+    return "\n\n".join(formatted)[:limit]
 
 
 def format_channel_request(

@@ -63,7 +63,7 @@ def vehicle_dimensions(text: str) -> str | None:
 
 
 def additional_routes(text: str) -> str | None:
-    pattern = r"(?im)^\s*(?:дополнительный\s+маршрут|свободн[аы]\s*2|свободен\s*2|2\))\s*:?\s*"
+    pattern = r"(?i)(?<!\w)(?:дополнительный\s+маршрут|свободн[аы]\s*2|свободен\s*2|2\))\s*:?\s*"
     match = re.search(pattern, text)
     if not match:
         return None
