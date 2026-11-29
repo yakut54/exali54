@@ -108,16 +108,28 @@ async def edit_or_send(
     await send_fresh_menu(chat_id, user_id, text, buttons, max_client)
 
 
+_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".bmp", ".heic")
+
+
+def _is_image_file(attachment: dict) -> bool:
+    filename = attachment.get("filename")
+    return isinstance(filename, str) and filename.lower().endswith(_IMAGE_EXTENSIONS)
+
+
 def extract_image_urls(payload: dict) -> list[str]:
     msg = payload.get("message")
     body = msg.get("body") if isinstance(msg, dict) else None
     attachments = body.get("attachments") if isinstance(body, dict) else None
     urls: list[str] = []
     for att in attachments or []:
-        if isinstance(att, dict) and att.get("type") == "image" and isinstance(att.get("payload"), dict):
-            url = att["payload"].get("url")
-            if isinstance(url, str) and url:
-                urls.append(url)
+        if not isinstance(att, dict) or not isinstance(att.get("payload"), dict):
+            continue
+        attachment_type = att.get("type")
+        if attachment_type != "image" and not (attachment_type == "file" and _is_image_file(att)):
+            continue
+        url = att["payload"].get("url")
+        if isinstance(url, str) and url:
+            urls.append(url)
     return urls
 
 
@@ -127,11 +139,15 @@ def extract_attachment_types(payload: dict) -> list[str]:
     attachments = body.get("attachments") if isinstance(body, dict) else None
     if not isinstance(attachments, list):
         return []
-    return [
-        att["type"]
-        for att in attachments
-        if isinstance(att, dict) and isinstance(att.get("type"), str)
-    ]
+    types: list[str] = []
+    for att in attachments:
+        if not isinstance(att, dict) or not isinstance(att.get("type"), str):
+            continue
+        attachment_type = att["type"]
+        if attachment_type == "file" and _is_image_file(att):
+            attachment_type = "image"
+        types.append(attachment_type)
+    return types
 
 
 def extract_start_payload(payload: dict) -> str:

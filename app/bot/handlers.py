@@ -373,9 +373,12 @@ _UNSUPPORTED_ATTACHMENT = (
 
 async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
     image_urls = extract_image_urls(ctx.payload)
-    unsupported = [kind for kind in extract_attachment_types(ctx.payload) if kind != "image"]
+    attachment_types = extract_attachment_types(ctx.payload)
+    if not ctx.text.strip() and not image_urls and not attachment_types:
+        return
+    unsupported = [kind for kind in attachment_types if kind != "image"]
     if not ctx.text.strip() and not image_urls:
-        await ctx.fresh("⚠️ Пришли текст, фото или текст с фото.", back_to_home_keyboard())
+        await ctx.fresh("⚠️ Не удалось прочитать изображение. Пришли фото ещё раз.", back_to_home_keyboard())
         return
     if unsupported:
         await ctx.fresh(
