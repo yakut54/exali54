@@ -25,6 +25,11 @@ def _safe_block(value: str, limit: int = 1500) -> str:
     )
     formatted = []
     for block in raw_blocks:
+        block = re.sub(
+            r"(?i)\s+(?=(?:погрузка|выгрузка|документы|оплата|габариты|бумажные|манита|кун|только|негабарит|рассмотрю)\b)",
+            "\n",
+            block,
+        )
         lines = []
         for raw_line in block.splitlines():
             for part in re.split(r"(?<=[.!?])\s+", raw_line):
@@ -107,12 +112,14 @@ def format_channel_request(
             lines.append(f"🚛 Требования к ТС: {_safe(parsed.vehicle_requirements)}")
 
     if parsed.additional_routes:
-        lines.append(f"🧭 Доп. маршруты:\n{_safe_block(parsed.additional_routes)}")
+        lines.append(f"🧭 Доп. маршруты:\n\n{_safe_block(parsed.additional_routes)}")
+        lines.append("")
     lines.extend(rate_lines(parsed, metrics))
     if parsed.details:
         lines.append(f"ℹ️ Детали: {_safe(parsed.details, limit=1000)}")
     formatted_phone = format_phone(phone)
     if formatted_phone:
+        lines.append("")
         contact = f" · {_safe(parsed.contact_name)}" if parsed.contact_name else ""
         lines.append(f"📞 Телефон: [{formatted_phone}](tel:{phone}){contact}")
     text = "\n".join(lines)
