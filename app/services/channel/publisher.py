@@ -1,6 +1,7 @@
 import logging
 
 from bot.transport.client import MaxClient
+from bot.ui.keyboards import channel_request_keyboard
 from config import settings
 
 logger = logging.getLogger("max-bot.channel")
@@ -14,15 +15,11 @@ class ChannelPublishError(RuntimeError):
     """MAX did not return a published message ID."""
 
 
-def _request_button() -> dict:
+def _request_keyboard() -> list[list[dict]]:
     username = settings.MAX_BOT_USERNAME or ""
     if not username:
         raise ChannelConfigurationError("MAX_BOT_USERNAME is not configured")
-    return {
-        "type": "link",
-        "text": "Опубликовать заявку",
-        "url": f"https://max.ru/{username}?start=new_request",
-    }
+    return channel_request_keyboard(username)
 
 
 async def _publish_post(max_client: MaxClient, text: str, kind: str) -> str:
@@ -36,7 +33,7 @@ async def _publish_post(max_client: MaxClient, text: str, kind: str) -> str:
     response = await max_client.send_message(
         chat_id=settings.MAX_CHANNEL_ID,
         text=clean_text,
-        buttons=[[_request_button()]],
+        buttons=_request_keyboard(),
     )
     message = response.get("message") if isinstance(response, dict) else None
     body = message.get("body") if isinstance(message, dict) else None

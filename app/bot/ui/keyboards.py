@@ -105,3 +105,17 @@ def admin_keyboard(free_beta: bool = True) -> list[list[dict]]:
             {"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"},
         ],
     ]
+
+
+def channel_request_keyboard(bot_username: str) -> list[list[dict]]:
+    if not bot_username:
+        raise ValueError("Bot username is required")
+    return [
+        [
+            {
+                "type": "link",
+                "text": "Опубликовать заявку",
+                "url": f"https://max.ru/{bot_username}?start=new_request",
+            }
+        ]
+    ]
