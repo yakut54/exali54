@@ -133,23 +133,6 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
     return {"ok": True}
 
 
-@app.post("/setup-webhook")
-async def setup_webhook():
-    """Recreate the webhook subscription from the current configuration."""
-    try:
-        result = await max_client.ensure_webhook(
-            WEBHOOK_URL,
-            settings.MAX_WEBHOOK_SECRET or None,
-        )
-    except Exception:
-        logger.exception("Failed to register webhook")
-        return JSONResponse(
-            status_code=502,
-            content={"ok": False, "url": WEBHOOK_URL},
-        )
-    return {"ok": True, "url": WEBHOOK_URL, "result": result}
-
-
 @app.get("/webhook/status")
 async def webhook_status():
     """Show the subscriptions MAX currently has for this bot."""

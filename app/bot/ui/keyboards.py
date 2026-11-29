@@ -10,18 +10,9 @@ TAX_SHORT_NAMES: dict[str, str] = {
 
 
 def main_menu_keyboard(is_bot_admin: bool = False, can_admin: bool = False) -> list[list[dict]]:
-    rows = [
-        [{"type": "callback", "text": "🧮 Калькулятор рейса", "payload": "screen:calc", "intent": "default"}],
-        [
-            {"type": "callback", "text": "🛡 ИНН", "payload": "screen:inn", "intent": "default"},
-            {"type": "callback", "text": "📄 ТТН", "payload": "screen:ttn", "intent": "default"},
-        ],
-        [{"type": "callback", "text": "⚙️ Налоговый режим", "payload": "screen:tax", "intent": "default"}],
-        [{"type": "callback", "text": "❓ Как пользоваться", "payload": "screen:help", "intent": "default"}],
-    ]
+    rows: list[list[dict]] = []
     if is_bot_admin:
-        rows.insert(
-            1,
+        rows.append(
             [
                 {
                     "type": "callback",
@@ -29,11 +20,10 @@ def main_menu_keyboard(is_bot_admin: bool = False, can_admin: bool = False) -> l
                     "payload": "screen:channel_request",
                     "intent": "default",
                 }
-            ],
+            ]
         )
     if can_admin:
-        rows.insert(
-            1,
+        rows.append(
             [
                 {
                     "type": "callback",
@@ -41,7 +31,7 @@ def main_menu_keyboard(is_bot_admin: bool = False, can_admin: bool = False) -> l
                     "payload": "screen:admin",
                     "intent": "default",
                 }
-            ],
+            ]
         )
     return rows
 
@@ -117,27 +107,8 @@ def ttn_bad_photo_keyboard(has_pages: bool = False) -> list[list[dict]]:
     return rows
 
 
-def admin_keyboard(free_beta: bool = True) -> list[list[dict]]:
-    action_label = "💳 Включить платный режим" if free_beta else "🟢 Включить бесплатную бету"
-    return [
-        [
-            {"type": "callback", "text": "📊 Сводка", "payload": "admin:stats", "intent": "default"},
-            {"type": "callback", "text": "⚠️ Нераспознанные заявки", "payload": "admin:fails", "intent": "default"},
-        ],
-        [{"type": "callback", "text": action_label, "payload": "admin:toggle_beta", "intent": "default"}],
-        [
-            {
-                "type": "callback",
-                "text": "📢 Опубликовать пост в канал",
-                "payload": "admin:channel_post",
-                "intent": "default",
-            }
-        ],
-        [
-            {"type": "callback", "text": "📢 Рассылка", "payload": "admin:broadcast", "intent": "default"},
-            {"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"},
-        ],
-    ]
+def admin_keyboard() -> list[list[dict]]:
+    return channel_admin_keyboard()
 
 
 def channel_request_preview_keyboard(request_id: int) -> list[list[dict]]:

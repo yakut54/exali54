@@ -111,10 +111,6 @@ class MaxClient:
     async def set_commands(self) -> dict:
         commands = [
             {"name": "start", "description": "🏠 Главное меню"},
-            {"name": "calc", "description": "🧮 Рассчитать маржу"},
-            {"name": "inn", "description": "🛡 Проверить ИНН"},
-            {"name": "tax", "description": "⚙️ Налоговый режим"},
-            {"name": "help", "description": "❓ Как пользоваться"},
         ]
         response = await self._client.patch("/me/commands", json={"commands": commands})
         if response.is_error:

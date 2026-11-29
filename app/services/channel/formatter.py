@@ -91,6 +91,6 @@ def format_channel_request(
         lines.append(f"ℹ️ Детали: {_safe(parsed.details, limit=1000)}")
     formatted_phone = format_phone(phone)
     if formatted_phone:
-        lines.append(f"📞 Телефон: {formatted_phone}")
+        lines.append(f"📞 Телефон: [{formatted_phone}](tel:{phone})")
     text = "\n".join(lines)
     return text if len(text) <= 4000 else text[:3997] + "..."
