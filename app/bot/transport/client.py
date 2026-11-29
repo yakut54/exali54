@@ -135,6 +135,13 @@ class MaxClient:
         data = response.json()
         return (data.get("subscriptions") if isinstance(data, dict) else None) or []
 
+    async def get_channel_admins(self, chat_id: int) -> list[dict]:
+        response = await self._client.get(f"/chats/{chat_id}/members/admins")
+        response.raise_for_status()
+        data = response.json()
+        admins = data.get("admins") if isinstance(data, dict) else None
+        return [admin for admin in (admins or []) if isinstance(admin, dict)]
+
     async def delete_subscription(self, url: str) -> dict:
         response = await self._client.delete("/subscriptions", params={"url": url})
         response.raise_for_status()

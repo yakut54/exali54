@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     DADATA_INN_URL: str = "https://dadata.ru"
     MAX_BOT_USERNAME: str = ""
     MAX_CHANNEL_ID: int | None = None
+    CHANNEL_ADMIN_CACHE_TTL: int = 120
     TTN_STORAGE_DIR: str = "/data/ttn"
 
     ADMIN_USER_ID: int = 68300606

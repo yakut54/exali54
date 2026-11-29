@@ -9,7 +9,7 @@ TAX_SHORT_NAMES: dict[str, str] = {
 }
 
 
-def main_menu_keyboard(is_admin: bool = False) -> list[list[dict]]:
+def main_menu_keyboard(is_bot_admin: bool = False, can_admin: bool = False) -> list[list[dict]]:
     rows = [
         [{"type": "callback", "text": "🧮 Калькулятор рейса", "payload": "screen:calc", "intent": "default"}],
         [
@@ -19,7 +19,7 @@ def main_menu_keyboard(is_admin: bool = False) -> list[list[dict]]:
         [{"type": "callback", "text": "⚙️ Налоговый режим", "payload": "screen:tax", "intent": "default"}],
         [{"type": "callback", "text": "❓ Как пользоваться", "payload": "screen:help", "intent": "default"}],
     ]
-    if is_admin:
+    if is_bot_admin:
         rows.insert(
             1,
             [
@@ -27,6 +27,18 @@ def main_menu_keyboard(is_admin: bool = False) -> list[list[dict]]:
                     "type": "callback",
                     "text": "📝 Опубликовать заявку",
                     "payload": "screen:channel_request",
+                    "intent": "default",
+                }
+            ],
+        )
+    if can_admin:
+        rows.insert(
+            1,
+            [
+                {
+                    "type": "callback",
+                    "text": "🛠 Админка",
+                    "payload": "screen:admin",
                     "intent": "default",
                 }
             ],
@@ -125,6 +137,20 @@ def admin_keyboard(free_beta: bool = True) -> list[list[dict]]:
             {"type": "callback", "text": "📢 Рассылка", "payload": "admin:broadcast", "intent": "default"},
             {"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"},
         ],
+    ]
+
+
+def channel_admin_keyboard() -> list[list[dict]]:
+    return [
+        [
+            {
+                "type": "callback",
+                "text": "📢 Опубликовать пост в канал",
+                "payload": "admin:channel_post",
+                "intent": "default",
+            }
+        ],
+        [{"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"}],
     ]
 
 

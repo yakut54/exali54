@@ -9,6 +9,7 @@ from bot.handlers import handle_update
 from bot.transport.client import WEBHOOK_URL, MaxClient
 from config import settings
 from db import claim_update, close_db_pool, init_db_pool
+from services.channel.admins import refresh_channel_admins
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -59,20 +60,35 @@ async def _register_webhook_forever() -> None:
             delay = min(delay * 2, 300)
 
 
+async def _refresh_channel_admins_forever() -> None:
+    while True:
+        try:
+            await refresh_channel_admins(max_client)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Channel admin refresh failed")
+        await asyncio.sleep(max(settings.CHANNEL_ADMIN_CACHE_TTL, 30))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db_pool()
     logger.info("Database pool started")
 
     registration_task = asyncio.create_task(_register_webhook_forever(), name="max-webhook-registration")
+    admin_refresh_task = asyncio.create_task(_refresh_channel_admins_forever(), name="max-channel-admin-refresh")
 
     try:
         yield
     finally:
+        admin_refresh_task.cancel()
         registration_task.cancel()
         with suppress(asyncio.CancelledError):
+            await admin_refresh_task
+        with suppress(asyncio.CancelledError):
             await registration_task
-        logger.info("Webhook registration task stopped")
+        logger.info("Background tasks stopped")
 
         await max_client.aclose()
         await close_db_pool()

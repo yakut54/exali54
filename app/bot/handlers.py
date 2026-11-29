@@ -7,7 +7,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from config import settings
-from services.admin import admin_callback, admin_panel_text, publish_admin_channel_post, run_broadcast
+from services.admin import (
+    admin_callback,
+    admin_panel_text,
+    channel_admin_panel_text,
+    publish_admin_channel_post,
+    run_broadcast,
+)
+from services.channel.admins import can_publish_channel_posts, is_bot_admin, is_channel_admin
 from services.channel.publisher import ChannelConfigurationError
 from services.calculations.calc_flow import build_calc_reply, start_recalc_carrier
 from services.calculations.calc_parse import format_cargo_post
@@ -40,6 +47,7 @@ from bot.ui.help_screens import help_menu_keyboard, help_section_keyboard, help_
 from bot.ui.keyboards import (
     admin_keyboard,
     back_to_home_keyboard,
+    channel_admin_keyboard,
     keep_result_menu_keyboard,
     main_menu_keyboard,
     tax_modes_keyboard,
@@ -68,6 +76,12 @@ def _is_channel_update(payload: dict) -> bool:
     return chat_id is not None and chat_id < 0
 
 
+async def _main_menu_keyboard(user_id: int, max_client: MaxClient) -> Keyboard:
+    bot_admin = is_bot_admin(user_id)
+    can_admin = bot_admin or await is_channel_admin(user_id, max_client)
+    return main_menu_keyboard(is_bot_admin=bot_admin, can_admin=can_admin)
+
+
 # --------------------------------------------------------------------------- #
 # Callback-кнопки
 # --------------------------------------------------------------------------- #
@@ -91,6 +105,8 @@ class CallbackCtx:
 
 
 async def _cb_home_new(ctx: CallbackCtx) -> None:
+    bot_admin = is_bot_admin(ctx.user_id)
+    can_admin = bot_admin or await is_channel_admin(ctx.user_id, ctx.client)
     await send_home_screen(
         ctx.chat_id,
         ctx.user_id,
@@ -98,7 +114,8 @@ async def _cb_home_new(ctx: CallbackCtx) -> None:
         ctx.old_text,
         ctx.tax,
         ctx.client,
-        is_admin=ctx.user_id == settings.ADMIN_USER_ID,
+        is_bot_admin=bot_admin,
+        can_admin=can_admin,
     )
 
 
@@ -122,6 +139,18 @@ async def _cb_channel_request(ctx: CallbackCtx) -> None:
     await ctx.fresh(_CHANNEL_REQUEST_INTRO, back_to_home_keyboard())
 
 
+async def _cb_admin_panel(ctx: CallbackCtx) -> None:
+    bot_admin = is_bot_admin(ctx.user_id)
+    if not bot_admin and not await is_channel_admin(ctx.user_id, ctx.client):
+        return
+    await clear_user_state(ctx.user_id)
+    if bot_admin:
+        free_beta = await is_free_beta_mode()
+        await ctx.edit(admin_panel_text(free_beta), admin_keyboard(free_beta))
+    else:
+        await ctx.edit(channel_admin_panel_text(), channel_admin_keyboard())
+
+
 async def _cb_help(ctx: CallbackCtx) -> None:
     await clear_user_state(ctx.user_id)
     await ctx.edit(help_text(), help_menu_keyboard())
@@ -134,11 +163,7 @@ async def _cb_help_section(ctx: CallbackCtx) -> None:
 async def _cb_home_or_calc(ctx: CallbackCtx) -> None:
     await clear_user_state(ctx.user_id)
     screen = ctx.data.removeprefix("screen:")
-    kb = (
-        main_menu_keyboard(is_admin=ctx.user_id == settings.ADMIN_USER_ID)
-        if screen == "home"
-        else back_to_home_keyboard()
-    )
+    kb = await _main_menu_keyboard(ctx.user_id, ctx.client) if screen == "home" else back_to_home_keyboard()
     await ctx.edit(screen_text(screen, ctx.tax), kb)
 
 
@@ -200,7 +225,10 @@ async def _cb_cargo_post(ctx: CallbackCtx) -> None:
 
 
 async def _cb_admin(ctx: CallbackCtx) -> None:
-    if ctx.user_id != settings.ADMIN_USER_ID:
+    if ctx.data == "admin:channel_post":
+        if not await can_publish_channel_posts(ctx.user_id, ctx.client):
+            return
+    elif not is_bot_admin(ctx.user_id):
         return
     reply, kb = await admin_callback(ctx.user_id, ctx.data)
     await ctx.edit(reply, kb)
@@ -211,6 +239,7 @@ CallbackHandler = Callable[[CallbackCtx], Awaitable[None]]
 # Точное совпадение payload -> обработчик.
 _CALLBACK_EXACT: dict[str, CallbackHandler] = {
     "screen:home_new": _cb_home_new,
+    "screen:admin": _cb_admin_panel,
     "screen:channel_request": _cb_channel_request,
     "screen:help": _cb_help,
     "screen:home": _cb_home_or_calc,
@@ -291,11 +320,12 @@ async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
     await clear_user_state(user_id)
     reply = await handle_driver_start(user_id, start_payload)
     tax = (await get_or_create_user(user_id))["tax_mode"]
+    menu = [] if reply else await _main_menu_keyboard(user_id, max_client)
     await send_fresh_menu(
         chat_id,
         user_id,
         reply or screen_text("home", tax),
-        [] if reply else main_menu_keyboard(is_admin=user_id == settings.ADMIN_USER_ID),
+        menu,
         max_client,
         direct_uid=user_id,
     )
@@ -317,10 +347,8 @@ class MessageCtx:
 async def _cmd_start(ctx: MessageCtx) -> None:
     await clear_user_state(ctx.user_id)
     reply = await handle_driver_start(ctx.user_id, extract_start_payload(ctx.payload))
-    await ctx.fresh(
-        reply or screen_text("home", ctx.tax),
-        [] if reply else main_menu_keyboard(is_admin=ctx.user_id == settings.ADMIN_USER_ID),
-    )
+    menu = [] if reply else await _main_menu_keyboard(ctx.user_id, ctx.client)
+    await ctx.fresh(reply or screen_text("home", ctx.tax), menu)
 
 
 async def _cmd_tax(ctx: MessageCtx) -> None:
@@ -344,11 +372,15 @@ async def _cmd_help(ctx: MessageCtx) -> None:
 
 
 async def _cmd_admin(ctx: MessageCtx) -> None:
-    if ctx.user_id != settings.ADMIN_USER_ID:
+    bot_admin = is_bot_admin(ctx.user_id)
+    if not bot_admin and not await is_channel_admin(ctx.user_id, ctx.client):
         return
     await clear_user_state(ctx.user_id)
-    free_beta = await is_free_beta_mode()
-    await ctx.fresh(admin_panel_text(free_beta), admin_keyboard(free_beta))
+    if bot_admin:
+        free_beta = await is_free_beta_mode()
+        await ctx.fresh(admin_panel_text(free_beta), admin_keyboard(free_beta))
+    else:
+        await ctx.fresh(channel_admin_panel_text(), channel_admin_keyboard())
 
 
 # Порядок важен: сопоставление идёт по startswith.
@@ -415,14 +447,14 @@ async def _on_free_message(ctx: MessageCtx) -> None:
     """Не команда: состояние диалога решает, что делать с текстом, фото или вложением."""
     state = await get_user_state(ctx.user_id) or {}
     name, order_id = state.get("state"), state.get("order_id")
-    is_admin = ctx.user_id == settings.ADMIN_USER_ID
+    bot_admin = is_bot_admin(ctx.user_id)
 
-    if name == "wait_channel_admin_post" and is_admin:
+    if name == "wait_channel_admin_post" and await can_publish_channel_posts(ctx.user_id, ctx.client):
         await _handle_admin_channel_post(ctx)
     elif name == "wait_ttn_photo" and order_id:
         reply, kb = await handle_driver_photos(ctx.user_id, order_id, extract_image_urls(ctx.payload), ctx.client)
         await ctx.fresh(reply, kb)
-    elif name == "wait_broadcast" and is_admin and ctx.text:
+    elif name == "wait_broadcast" and bot_admin and ctx.text:
         await clear_user_state(ctx.user_id)
         free_beta = await is_free_beta_mode()
         await ctx.fresh(await run_broadcast(ctx.text, ctx.client), admin_keyboard(free_beta))

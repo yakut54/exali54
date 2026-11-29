@@ -94,6 +94,26 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 CREATE INDEX IF NOT EXISTS idx_channel_posts_kind_created
     ON channel_posts(kind, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS channel_admins (
+    channel_chat_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    is_admin BOOLEAN NOT NULL DEFAULT TRUE,
+    permissions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (channel_chat_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_channel_admins_expires
+    ON channel_admins(channel_chat_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS channel_admin_sync (
+    channel_chat_id BIGINT PRIMARY KEY,
+    last_success_at TIMESTAMPTZ,
+    last_error_at TIMESTAMPTZ,
+    last_error TEXT
+);
+
 CREATE TABLE IF NOT EXISTS user_states (
     user_id BIGINT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
     state VARCHAR(64) NOT NULL DEFAULT 'idle',

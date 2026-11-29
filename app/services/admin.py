@@ -22,6 +22,10 @@ def admin_panel_text(free_beta: bool) -> str:
     return f"🛠 **Панель управления**\nРежим: {mode}\n\nВыбери действие:"
 
 
+def channel_admin_panel_text() -> str:
+    return "🛠 **Админка канала**\n\nДоступна только публикация постов в канал."
+
+
 async def get_admin_stats() -> str:
     pool = get_db_pool()
     async with pool.acquire() as conn:
