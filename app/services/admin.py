@@ -69,6 +69,12 @@ async def admin_callback(user_id: int, data: str) -> tuple[str, list[list[dict]]
     if data == "admin:toggle_beta":
         free_beta = await toggle_free_beta_mode()
         return admin_panel_text(free_beta), admin_keyboard(free_beta)
+    if data == "admin:channel_post":
+        await set_user_state(user_id, "wait_channel_admin_post")
+        return (
+            "Пришли пост для канала.\nМожно отправить текст, фото или текст с фото.",
+            back_to_home_keyboard(),
+        )
     free_beta = await is_free_beta_mode()
     if data == "admin:stats":
         return await get_admin_stats(), admin_keyboard(free_beta)

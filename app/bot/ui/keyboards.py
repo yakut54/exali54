@@ -101,6 +101,14 @@ def admin_keyboard(free_beta: bool = True) -> list[list[dict]]:
         ],
         [{"type": "callback", "text": action_label, "payload": "admin:toggle_beta", "intent": "default"}],
         [
+            {
+                "type": "callback",
+                "text": "📢 Опубликовать пост в канал",
+                "payload": "admin:channel_post",
+                "intent": "default",
+            }
+        ],
+        [
             {"type": "callback", "text": "📢 Рассылка", "payload": "admin:broadcast", "intent": "default"},
             {"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"},
         ],
