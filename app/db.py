@@ -54,10 +54,52 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS deadhead_km NUMERIC(10, 2);
 CREATE INDEX IF NOT EXISTS idx_orders_user_created
     ON orders(user_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS channel_requests (
+    id SERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    type VARCHAR(16) NOT NULL CHECK (type IN ('cargo', 'transport')),
+    raw_text TEXT NOT NULL,
+    parsed_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    formatted_text TEXT,
+    distance_km INT,
+    is_distance_approx BOOLEAN NOT NULL DEFAULT FALSE,
+    rate_per_km NUMERIC(12, 2),
+    status VARCHAR(24) NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'ready', 'publishing', 'published', 'failed')),
+    channel_chat_id BIGINT,
+    channel_mid VARCHAR(128),
+    published_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_channel_requests_user_created
+    ON channel_requests(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_channel_requests_status
+    ON channel_requests(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS channel_posts (
+    id SERIAL PRIMARY KEY,
+    kind VARCHAR(16) NOT NULL CHECK (kind IN ('admin', 'cargo', 'transport')),
+    request_id INT REFERENCES channel_requests(id) ON DELETE SET NULL,
+    admin_user_id BIGINT,
+    channel_chat_id BIGINT NOT NULL,
+    channel_mid VARCHAR(128) NOT NULL,
+    text TEXT NOT NULL,
+    attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (channel_chat_id, channel_mid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_channel_posts_kind_created
+    ON channel_posts(kind, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS user_states (
     user_id BIGINT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
     state VARCHAR(64) NOT NULL DEFAULT 'idle',
     order_id INT REFERENCES orders(id) ON DELETE SET NULL,
+    channel_request_id INT REFERENCES channel_requests(id) ON DELETE SET NULL,
+    context JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_mid VARCHAR(128),
     last_text TEXT,
     pending_photo_path TEXT
@@ -66,6 +108,8 @@ CREATE TABLE IF NOT EXISTS user_states (
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS last_mid VARCHAR(128);
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS last_text TEXT;
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS pending_photo_path TEXT;
+ALTER TABLE user_states ADD COLUMN IF NOT EXISTS channel_request_id INT REFERENCES channel_requests(id) ON DELETE SET NULL;
+ALTER TABLE user_states ADD COLUMN IF NOT EXISTS context JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS inn_cache (
     inn VARCHAR(12) PRIMARY KEY,

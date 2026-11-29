@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 from db import get_db_pool
@@ -5,21 +6,32 @@ from db import get_db_pool
 from services.parser import ParsedOrder
 
 
-async def set_user_state(user_id: int, state: str, order_id: int | None = None) -> None:
+async def set_user_state(
+    user_id: int,
+    state: str,
+    order_id: int | None = None,
+    channel_request_id: int | None = None,
+    context: dict | None = None,
+) -> None:
     pool = get_db_pool()
+    context_json = json.dumps(context or {}, ensure_ascii=False)
     async with pool.acquire() as conn:
         await conn.execute(
             """
-            INSERT INTO user_states (user_id, state, order_id)
-            VALUES ($1, $2, $3)
+            INSERT INTO user_states (user_id, state, order_id, channel_request_id, context)
+            VALUES ($1, $2, $3, $4, $5::jsonb)
             ON CONFLICT (user_id) DO UPDATE
                 SET state = EXCLUDED.state,
                     order_id = EXCLUDED.order_id,
+                    channel_request_id = CASE WHEN EXCLUDED.state = 'idle' THEN NULL ELSE EXCLUDED.channel_request_id END,
+                    context = CASE WHEN EXCLUDED.state = 'idle' THEN '{}'::jsonb ELSE EXCLUDED.context END,
                     pending_photo_path = CASE WHEN EXCLUDED.state = 'wait_ttn_photo' THEN user_states.pending_photo_path ELSE NULL END
             """,
             user_id,
             state,
             order_id,
+            channel_request_id,
+            context_json,
         )
 
 
@@ -27,7 +39,11 @@ async def get_user_state(user_id: int) -> dict | None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT user_id, state, order_id, last_mid, last_text, pending_photo_path FROM user_states WHERE user_id = $1",
+            """
+            SELECT user_id, state, order_id, channel_request_id, context, last_mid, last_text, pending_photo_path
+            FROM user_states
+            WHERE user_id = $1
+            """,
             user_id,
         )
         return dict(row) if row else None
