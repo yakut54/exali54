@@ -58,12 +58,18 @@ def format_calc_card(
         title += f" · {'~' if distance_approx else ''}{distance_km} км"
 
     profit_icon = "🟢" if res.net_profit > 0 else "🔴"
+
+    def per_km(rate: Decimal) -> str:
+        if distance_km and distance_km > 0:
+            return f" · {round(rate / Decimal(distance_km), 1)} ₽/км"
+        return ""
+
     lines = [
         title,
         f"Налоговый режим: **{TAX_LABELS.get(res.tax_mode, res.tax_mode)}**",
         "",
-        f"Ставка клиента: **{fmt_money(res.client_rate)} ₽** ({vat_tag(client_vat)})",
-        f"Ставка перевозчика: **{fmt_money(res.carrier_rate)} ₽** ({vat_tag(carrier_vat)})",
+        f"Ставка клиента: **{fmt_money(res.client_rate)} ₽** ({vat_tag(client_vat)}{per_km(res.client_rate)})",
+        f"Ставка перевозчика: **{fmt_money(res.carrier_rate)} ₽** ({vat_tag(carrier_vat)}{per_km(res.carrier_rate)})",
         f"Налоги: **{fmt_money(res.total_taxes)} ₽** (НДС {fmt_money(res.vat_to_pay)} + налог {fmt_money(res.income_tax)})",
         "",
         f"{profit_icon} Прибыль: **{fmt_money(res.net_profit)} ₽** (**{res.margin_pct}%**)",

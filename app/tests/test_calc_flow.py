@@ -63,6 +63,21 @@ class CalcFlowTests(unittest.IsolatedAsyncioTestCase):
             text, _ = await calc_flow.build_calc_reply(1, "мск тлт 140 с ндс / 100 ип", "osno_22")
         self.assertIn("Прибыль", text)
         self.assertIn("Минимальная ставка клиента", text)
+        self.assertIn("Ставка клиента: **140 000 ₽** (с НДС · 140.0 ₽/км)", text)
+        self.assertIn("Ставка перевозчика: **100 000 ₽** (без НДС · 100.0 ₽/км)", text)
+
+    async def test_two_rates_without_distance_skip_per_km(self):
+        parsed = ParsedOrder(
+            "Москва", "Тольятти", Decimal("20"), Decimal("140000"), True,
+            carrier_rate=Decimal("100000"), carrier_vat=False,
+        )
+        with calc_mocks(
+            parse_order_text=AsyncMock(return_value=parsed),
+            get_road_distance_km=AsyncMock(return_value=None),
+        ):
+            text, _ = await calc_flow.build_calc_reply(1, "мск тлт 140 с ндс / 100 ип", "osno_22")
+        self.assertIn("Прибыль", text)
+        self.assertNotIn("₽/км", text)
 
     async def test_target_profit_returns_full_margin_card(self):
         parsed = ParsedOrder(

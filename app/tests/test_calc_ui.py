@@ -1,11 +1,30 @@
 import unittest
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from bot import handlers
 from bot.ui.help_screens import HELP_SECTIONS, help_menu_keyboard, help_text
 from bot.ui.keyboards import main_menu_keyboard
-from bot.ui.screens import screen_text
+from bot.ui.screens import format_calc_card, screen_text
+from services.calculations.calculator import CalcResult
+
+
+def _calc_result() -> CalcResult:
+    return CalcResult(
+        tax_mode="osno_22",
+        client_rate=Decimal("750000"),
+        carrier_rate=Decimal("600000"),
+        vat_to_pay=Decimal("0"),
+        income_tax=Decimal("0"),
+        total_taxes=Decimal("0"),
+        net_profit=Decimal("150000"),
+        margin_pct=Decimal("20"),
+        stop_price=Decimal("700000"),
+        carrier_with_vat_eq=None,
+        platon_hint=None,
+        warning=None,
+    )
 
 
 class CalcUiTests(unittest.TestCase):
@@ -34,6 +53,21 @@ class CalcUiTests(unittest.TestCase):
         self.assertIn("Уссурийск Москва 750 тыс нал", help_text("calc"))
         payloads = [button["payload"] for row in help_menu_keyboard() for button in row]
         self.assertNotIn("help:distance", payloads)
+
+    def test_margin_card_shows_per_km_when_distance_known(self):
+        text = format_calc_card(
+            "Москва", "Тольятти", Decimal("20"), _calc_result(),
+            False, False, [], distance_km=1000,
+        )
+        self.assertIn("Ставка клиента: **750 000 ₽** (без НДС · 750.0 ₽/км)", text)
+        self.assertIn("Ставка перевозчика: **600 000 ₽** (без НДС · 600.0 ₽/км)", text)
+
+    def test_margin_card_has_no_per_km_without_distance(self):
+        text = format_calc_card(
+            "Москва", "Тольятти", Decimal("20"), _calc_result(),
+            False, False, [], distance_km=None,
+        )
+        self.assertNotIn("₽/км", text)
 
 
 class HandlerRedirectTests(unittest.IsolatedAsyncioTestCase):
