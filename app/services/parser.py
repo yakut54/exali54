@@ -1,8 +1,9 @@
 import json
 import logging
 import re
-from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+
+from domain.models import ParsedOrder
 from pathlib import Path
 import httpx
 from config import settings
@@ -11,27 +12,8 @@ from services.distance import get_road_distance_km
 logger = logging.getLogger("max-bot.parser")
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "order_parser.txt"
 SYSTEM_PROMPT = _PROMPT_PATH.read_text(encoding="utf-8").strip()
-@dataclass(frozen=True)
-class ParsedOrder:
-    from_city: str | None
-    to_city: str | None
-    weight_t: Decimal | None
-    client_rate: Decimal | None
-    client_vat: bool | None
-    carrier_rate: Decimal | None = None
-    carrier_vat: bool | None = None
-    client_alt_rate: Decimal | None = None
-    client_alt_vat: bool | None = None
-    deadhead_km: Decimal | None = None
-    calc_mode: str = "margin"
-    is_cash: bool = False
-    distance_km: int | None = None
-    client_rate_type: str = "total"
-    cargo_name: str | None = None
-    body_type: str | None = None
-    cargo_date: str | None = None
-    target_profit: Decimal | None = None
-    warnings: list[str] = field(default_factory=list)
+
+
 def _looks_like_order(text: str, in_dist_mode: bool = False) -> bool:
     if in_dist_mode:
         words = re.findall(r"[а-яё-]+", text.lower())

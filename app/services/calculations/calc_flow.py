@@ -3,7 +3,7 @@ from decimal import Decimal
 import logging
 from bot.ui.keyboards import calc_result_keyboard, keep_result_menu_keyboard
 from bot.ui.screens import fmt_money, format_calc_card, vat_tag
-from bot.step_cards import format_need_carrier_rate_card, format_need_client_rate_card
+from bot.ui.step_cards import format_need_carrier_rate_card, format_need_client_rate_card
 from services.calculations.calc_parse import max_carrier_breakeven, parse_carrier_reply, pick_client_offer, solve_rate_for_target_profit
 from services.calculations.calculator import calculate_margin, rate_breakdown_by_vat
 from services.distance import get_road_distance_km
