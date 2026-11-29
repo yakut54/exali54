@@ -37,11 +37,14 @@ def _rate_lines(parsed: ParsedChannelRequest, metrics: ChannelRequestMetrics) ->
     else:
         lines = [f"💰 Ставка: **{_money(metrics.total_rate or parsed.rate_value)} ₽**{vat}"]
 
-    if metrics.total_rate is not None and parsed.rate_type in ("per_km", "per_ton"):
+    if metrics.total_rate is not None and parsed.rate_type == "per_ton":
+        lines.append(f"📊 Общая стоимость груза: **{_money(metrics.total_rate)} ₽**")
+    elif metrics.total_rate is not None and parsed.rate_type == "per_km":
         lines.append(f"📊 Всего за рейс: **{_money(metrics.total_rate)} ₽**")
     if metrics.rate_per_km is not None and parsed.rate_type != "per_km":
         approx = "≈ " if metrics.is_distance_approx else ""
-        lines.append(f"🛣 ₽/км: **{approx}{_money(metrics.rate_per_km)} ₽**")
+        label = "₽/км всего груза" if parsed.rate_type == "per_ton" else "₽/км"
+        lines.append(f"🛣 {label}: **{approx}{_money(metrics.rate_per_km)} ₽**")
     return lines
 
 

@@ -54,3 +54,6 @@
 
 "Пшеница 500 т, по полной, 220 км = 1000 р/т без НДС, зерномет, только сцепки, бумажные ТТН"
 -> type="cargo", cargo_name="пшеница", weight_t=500, load_type="по полной", rate_type="per_ton", rate_value=1000, vat=false, loading_type="зерномет", vehicle_requirements="только сцепки", documents="бумажные ТТН".
+
+"Груз Осетия Сывтивкар везем яблоки цена договорная, выгрузка, телефон [PHONE]"
+-> type="cargo", cargo_name="яблоки", rate_value=null, details="цена договорная, выгрузка". Не выдумывай второй город и точный ставку.

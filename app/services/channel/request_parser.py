@@ -8,6 +8,7 @@ import httpx
 from config import settings
 
 from services.channel.dto import ParsedChannelRequest
+from services.channel.fallbacks import apply_fallbacks
 from services.cities_dict import normalize_city_name
 
 logger = logging.getLogger("max-bot.channel.parser")
@@ -88,7 +89,7 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
     vat = data.get("vat") if isinstance(data.get("vat"), bool) else None
     phone = phone or _text(data.get("phone"))
 
-    return ParsedChannelRequest(
+    parsed = ParsedChannelRequest(
         type=request_type,
         from_city=normalize_city_name(from_city) if from_city else None,
         to_city=normalize_city_name(to_city) if to_city else None,
@@ -112,3 +113,4 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
         additional_routes=_text(data.get("additional_routes")),
         contact_name=_text(data.get("contact_name")),
     )
+    return apply_fallbacks(parsed, clean_text)
