@@ -69,6 +69,15 @@ class CalcUiTests(unittest.TestCase):
         )
         self.assertNotIn("₽/км", text)
 
+    def test_target_profit_note_is_not_prefixed_with_warning(self):
+        text = format_calc_card(
+            "Москва", "Тольятти", Decimal("20"), _calc_result(),
+            True, True, ["🎯 Подобрано под желаемую прибыль: 20 000 ₽"],
+            distance_km=1000,
+        )
+        self.assertIn("\n🎯 Подобрано под желаемую прибыль: 20 000 ₽", text)
+        self.assertNotIn("⚠️ 🎯", text)
+
 
 class HandlerRedirectTests(unittest.IsolatedAsyncioTestCase):
     async def test_old_distance_callback_redirects_to_calc(self):

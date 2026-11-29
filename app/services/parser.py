@@ -166,8 +166,23 @@ async def parse_order_text(text: str, in_dist_mode: bool = False) -> ParsedOrder
             data["client_vat"] = hinted_vat
     carrier_raw = _to_decimal(data.get("carrier_rate_raw"))
     target_profit = _normalize_rate(_to_decimal(data.get("target_profit_raw")), "total", weight_t, None, warnings, text)
+    p_vat = data.get("carrier_vat") if isinstance(data.get("carrier_vat"), bool) else None
+
+    # При подборе под целевую прибыль хвост после «хочу»/«маржа»/«заработать»
+    # (или после «/») может содержать только маркер НДС перевозчика, без ставки.
+    lowered_text = text.lower()
+    target_kw = re.search(r"(?:хочу|маржа|заработать|оставить\s+себе)", lowered_text)
+    tail_start = target_kw.start() if target_kw else (lowered_text.find("/") if "/" in lowered_text else None)
+    tail = lowered_text[tail_start:] if tail_start is not None else ""
+    head = lowered_text[:tail_start] if tail_start is not None else lowered_text
+    if target_profit is not None and carrier_raw is None and p_vat is None and tail:
+        if re.search(r"(?:без\s*ндс|\bип\b|\bнал)", tail):
+            p_vat = False
+        elif re.search(r"(?:с\s*ндс|\bндс\b)", tail):
+            p_vat = True
+
     carrier_markers = r"\b(перевоз|перевозчик|водител|машин|ип|на\s+карт|нал)\w*"
-    if target_profit is not None and client_raw and carrier_raw is None and re.search(carrier_markers, text.lower()):
+    if target_profit is not None and client_raw and carrier_raw is None and re.search(carrier_markers, head):
         carrier_raw, client_raw, p_type = client_raw, None, c_type
     client_rate = _normalize_rate(client_raw, c_type, weight_t, distance_km, warnings, text)
     if client_rate is None and not (from_city and to_city):
@@ -182,7 +197,6 @@ async def parse_order_text(text: str, in_dist_mode: bool = False) -> ParsedOrder
     if is_cash:
         c_vat = False
     c_alt_vat = data.get("client_alt_vat") if isinstance(data.get("client_alt_vat"), bool) else None
-    p_vat = data.get("carrier_vat") if isinstance(data.get("carrier_vat"), bool) else None
     mode = data.get("calc_mode") if data.get("calc_mode") in ("margin", "rate_per_km") else "margin"
     return ParsedOrder(from_city, to_city, weight_t, client_rate, c_vat, carrier_rate, p_vat,
                        client_alt_rate, c_alt_vat, deadhead_km, mode, is_cash, distance_km, c_type,

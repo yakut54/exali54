@@ -85,7 +85,7 @@ def format_calc_card(
         notes.append("НДС перевозчика не указан — считаю ставку без НДС.")
     if notes:
         lines.append("")
-        lines.extend(f"⚠️ {n}" for n in notes)
+        lines.extend(n if n.startswith("🎯") else f"⚠️ {n}" for n in notes)
     return "\n".join(lines)
 
 

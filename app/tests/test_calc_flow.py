@@ -79,6 +79,20 @@ class CalcFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Прибыль", text)
         self.assertNotIn("₽/км", text)
 
+    async def test_target_profit_with_carrier_vat_true_solves_carrier_rate(self):
+        parsed = ParsedOrder(
+            "Москва", "Тольятти", Decimal("20"), Decimal("140000"), True,
+            carrier_vat=True, target_profit=Decimal("20000"),
+        )
+        with calc_mocks(parse_order_text=AsyncMock(return_value=parsed)):
+            text, _ = await calc_flow.build_calc_reply(
+                1, "мск тлт 140 с ндс хочу 20к / с ндс", "osno_22"
+            )
+        self.assertIn("🎯 Подобрано под желаемую прибыль: 20 000 ₽", text)
+        self.assertNotIn("⚠️ 🎯", text)
+        self.assertIn("Ставка перевозчика: **", text)
+        self.assertIn("(с НДС", text)
+
     async def test_target_profit_returns_full_margin_card(self):
         parsed = ParsedOrder(
             "Москва", "Тольятти", Decimal("20"), Decimal("140000"), True,
