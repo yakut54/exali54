@@ -91,7 +91,11 @@ class MaxClient:
         if response.is_error:
             logger.warning("MAX PUT /messages failed (%s): %s", response.status_code, response.text)
             return {}
-        return response.json()
+        data = response.json()
+        if isinstance(data, dict) and data.get("success") is False:
+            logger.warning("MAX PUT /messages rejected: %s", data)
+            return {}
+        return data
 
     async def answer_callback(self, callback_id: str, notification: str | None = None) -> dict:
         if not notification:
@@ -139,8 +143,14 @@ class MaxClient:
         response = await self._client.get(f"/chats/{chat_id}/members/admins")
         response.raise_for_status()
         data = response.json()
-        admins = data.get("admins") if isinstance(data, dict) else None
-        return [admin for admin in (admins or []) if isinstance(admin, dict)]
+        members = data.get("members") if isinstance(data, dict) else None
+        if not isinstance(members, list):
+            members = data.get("admins") if isinstance(data, dict) else None
+        return [
+            member
+            for member in (members or [])
+            if isinstance(member, dict) and member.get("is_admin", True) is not False
+        ]
 
     async def delete_subscription(self, url: str) -> dict:
         response = await self._client.delete("/subscriptions", params={"url": url})

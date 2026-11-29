@@ -415,6 +415,7 @@ async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
     if user_id is None:
         return
+    user = await get_or_create_user(user_id)
     start_payload = extract_start_payload(payload)
     if start_payload == "new_request":
         await set_user_state(user_id, "wait_channel_request", context={"source": "channel"})
@@ -429,7 +430,7 @@ async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
         return
     await clear_user_state(user_id)
     reply = await handle_driver_start(user_id, start_payload)
-    tax = (await get_or_create_user(user_id))["tax_mode"]
+    tax = user["tax_mode"]
     menu = [] if reply else await _main_menu_keyboard(user_id, max_client)
     await send_fresh_menu(
         chat_id,
