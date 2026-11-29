@@ -2,11 +2,13 @@
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from config import settings
-from services.admin import admin_callback, admin_panel_text, run_broadcast
+from services.admin import admin_callback, admin_panel_text, publish_admin_channel_post, run_broadcast
+from services.channel.publisher import ChannelConfigurationError
 from services.calculations.calc_flow import build_calc_reply, start_recalc_carrier
 from services.calculations.calc_parse import format_cargo_post
 from services.distance import get_road_distance_km
@@ -25,6 +27,7 @@ from bot.parsing.updates import (
     edit_or_send,
     extract_chat_id,
     extract_chat_type,
+    extract_attachment_types,
     extract_image_urls,
     extract_msg_body,
     extract_start_payload,
@@ -45,6 +48,7 @@ from bot.ui.keyboards import (
 from bot.ui.screens import screen_text
 
 Keyboard = list[list[dict]]
+logger = logging.getLogger("max-bot.handlers")
 
 # Ссылки на фоновые задачи: без них event loop держит лишь слабую ссылку,
 # и задача может быть собрана GC до завершения.
@@ -319,13 +323,52 @@ _UNSUPPORTED_ATTACHMENT = (
 )
 
 
+async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
+    image_urls = extract_image_urls(ctx.payload)
+    unsupported = [kind for kind in extract_attachment_types(ctx.payload) if kind != "image"]
+    if not ctx.text.strip() and not image_urls:
+        await ctx.fresh("⚠️ Пришли текст, фото или текст с фото.", back_to_home_keyboard())
+        return
+    if unsupported:
+        await ctx.fresh(
+            "⚠️ Можно публиковать только текст и изображения.\n"
+            "Убери файлы, голосовые, стикеры и другие вложения.",
+            back_to_home_keyboard(),
+        )
+        return
+
+    try:
+        _, url = await publish_admin_channel_post(ctx.user_id, ctx.text, image_urls, ctx.client)
+    except ChannelConfigurationError:
+        logger.exception("Channel publication is not configured")
+        await ctx.fresh(
+            "⚠️ Публикация недоступна: проверь MAX_CHANNEL_ID и MAX_BOT_USERNAME.",
+            back_to_home_keyboard(),
+        )
+        return
+    except Exception:
+        logger.exception("Failed to publish admin channel post")
+        await ctx.fresh(
+            "⚠️ Не удалось опубликовать пост. Проверь права бота в канале и логи сервера.",
+            back_to_home_keyboard(),
+        )
+        return
+
+    reply = "✅ Пост опубликован в канале."
+    if url:
+        reply += f"\n{url}"
+    await ctx.fresh(reply, keep_result_menu_keyboard())
+
+
 async def _on_free_message(ctx: MessageCtx) -> None:
     """Не команда: состояние диалога решает, что делать с текстом, фото или вложением."""
     state = await get_user_state(ctx.user_id) or {}
     name, order_id = state.get("state"), state.get("order_id")
     is_admin = ctx.user_id == settings.ADMIN_USER_ID
 
-    if name == "wait_ttn_photo" and order_id:
+    if name == "wait_channel_admin_post" and is_admin:
+        await _handle_admin_channel_post(ctx)
+    elif name == "wait_ttn_photo" and order_id:
         reply, kb = await handle_driver_photos(ctx.user_id, order_id, extract_image_urls(ctx.payload), ctx.client)
         await ctx.fresh(reply, kb)
     elif name == "wait_broadcast" and is_admin and ctx.text:

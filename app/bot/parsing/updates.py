@@ -115,6 +115,19 @@ def extract_image_urls(payload: dict) -> list[str]:
     return urls
 
 
+def extract_attachment_types(payload: dict) -> list[str]:
+    msg = payload.get("message")
+    body = msg.get("body") if isinstance(msg, dict) else None
+    attachments = body.get("attachments") if isinstance(body, dict) else None
+    if not isinstance(attachments, list):
+        return []
+    return [
+        att["type"]
+        for att in attachments
+        if isinstance(att, dict) and isinstance(att.get("type"), str)
+    ]
+
+
 def extract_start_payload(payload: dict) -> str:
     if payload.get("update_type") == "bot_started":
         return str(payload.get("payload") or "").strip()
