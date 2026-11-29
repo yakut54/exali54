@@ -1,5 +1,7 @@
 """Маршрутизация апдейтов MAX: callback-кнопки, команды и свободный текст."""
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import logging
