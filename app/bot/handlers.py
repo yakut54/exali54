@@ -118,7 +118,7 @@ _CHANNEL_REQUEST_INTRO = (
 async def _cb_channel_request(ctx: CallbackCtx) -> None:
     if ctx.user_id != settings.ADMIN_USER_ID:
         return
-    await set_user_state(ctx.user_id, "wait_channel_request")
+    await set_user_state(ctx.user_id, "wait_channel_request", context={"source": "admin_menu"})
     await ctx.fresh(_CHANNEL_REQUEST_INTRO, back_to_home_keyboard())
 
 
@@ -276,8 +276,20 @@ async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
     if user_id is None:
         return
+    start_payload = extract_start_payload(payload)
+    if start_payload == "new_request":
+        await set_user_state(user_id, "wait_channel_request", context={"source": "channel"})
+        await send_fresh_menu(
+            chat_id,
+            user_id,
+            _CHANNEL_REQUEST_INTRO,
+            back_to_home_keyboard(),
+            max_client,
+            direct_uid=user_id,
+        )
+        return
     await clear_user_state(user_id)
-    reply = await handle_driver_start(user_id, extract_start_payload(payload))
+    reply = await handle_driver_start(user_id, start_payload)
     tax = (await get_or_create_user(user_id))["tax_mode"]
     await send_fresh_menu(
         chat_id,
