@@ -9,6 +9,7 @@ from services.channel.basic_fallbacks import (
     payment_terms,
 )
 from services.channel.dto import ParsedChannelRequest
+from services.channel.details_sanitizer import sanitize_details
 from services.channel.logistics_fallbacks import (
     additional_routes,
     loading_type,
@@ -19,7 +20,7 @@ from services.channel.logistics_fallbacks import (
 
 
 def apply_fallbacks(parsed: ParsedChannelRequest, raw_text: str) -> ParsedChannelRequest:
-    return replace(
+    result = replace(
         parsed,
         cargo_date=parsed.cargo_date or cargo_date(raw_text),
         body_type=parsed.body_type or body_type(raw_text),
@@ -33,3 +34,4 @@ def apply_fallbacks(parsed: ParsedChannelRequest, raw_text: str) -> ParsedChanne
         additional_routes=parsed.additional_routes or additional_routes(raw_text),
         contact_name=parsed.contact_name or contact_name(raw_text),
     )
+    return replace(result, details=sanitize_details(result.details, result))

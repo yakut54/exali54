@@ -1,13 +1,9 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
-from services.channel.metrics import ChannelRequestMetrics
 from services.channel.dto import ParsedChannelRequest
+from services.channel.metrics import ChannelRequestMetrics
+from services.channel.rate_formatter import rate_lines
 from services.channel.validation import format_phone
-
-
-def _money(value: Decimal) -> str:
-    rounded = value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    return f"{rounded:,.0f}".replace(",", " ")
 
 
 def _weight(value: Decimal) -> str:
@@ -21,31 +17,9 @@ def _safe(value: str, limit: int = 500) -> str:
     return clean[:limit]
 
 
-def _rate_lines(parsed: ParsedChannelRequest, metrics: ChannelRequestMetrics) -> list[str]:
-    if parsed.rate_value is None:
-        return []
-    vat = ""
-    if parsed.vat is True:
-        vat = " · с НДС"
-    elif parsed.vat is False:
-        vat = " · без НДС"
-
-    if parsed.rate_type == "per_km":
-        lines = [f"💰 Ставка: **{_money(parsed.rate_value)} ₽/км**{vat}"]
-    elif parsed.rate_type == "per_ton":
-        lines = [f"💰 Ставка: **{_money(parsed.rate_value)} ₽/т**{vat}"]
-    else:
-        lines = [f"💰 Ставка: **{_money(metrics.total_rate or parsed.rate_value)} ₽**{vat}"]
-
-    if metrics.total_rate is not None and parsed.rate_type == "per_ton":
-        lines.append(f"📊 Общая стоимость груза: **{_money(metrics.total_rate)} ₽**")
-    elif metrics.total_rate is not None and parsed.rate_type == "per_km":
-        lines.append(f"📊 Всего за рейс: **{_money(metrics.total_rate)} ₽**")
-    if metrics.rate_per_km is not None and parsed.rate_type != "per_km":
-        approx = "≈ " if metrics.is_distance_approx else ""
-        label = "₽/км всего груза" if parsed.rate_type == "per_ton" else "₽/км"
-        lines.append(f"🛣 {label}: **{approx}{_money(metrics.rate_per_km)} ₽**")
-    return lines
+def _safe_block(value: str, limit: int = 1500) -> str:
+    lines = [_safe(line) for line in value.splitlines() if line.strip()]
+    return "\n".join(lines)[:limit]
 
 
 def format_channel_request(
@@ -70,6 +44,11 @@ def format_channel_request(
             lines.append(f"📐 Кузов: {_safe(parsed.body_type)}")
         if parsed.vehicle_dimensions:
             lines.append(f"📏 Габариты: {_safe(parsed.vehicle_dimensions)}")
+        if parsed.loading_type:
+            lines.append(f"⬆️ Погрузка: {_safe(parsed.loading_type)}")
+        if parsed.unloading_type:
+            label = "⬇️ Выгрузка" if parsed.unloading_type.lower() == "выгрузка" else f"⬇️ Выгрузка: {_safe(parsed.unloading_type)}"
+            lines.append(label)
         if parsed.load_type:
             lines.append(f"🔄 Режим: {_safe(parsed.load_type)}")
         if parsed.cargo_date:
@@ -105,7 +84,8 @@ def format_channel_request(
         if parsed.loading_type:
             lines.append(f"⬆️ Погрузка: {_safe(parsed.loading_type)}")
         if parsed.unloading_type:
-            lines.append(f"⬇️ Выгрузка: {_safe(parsed.unloading_type)}")
+            label = "⬇️ Выгрузка" if parsed.unloading_type.lower() == "выгрузка" else f"⬇️ Выгрузка: {_safe(parsed.unloading_type)}"
+            lines.append(label)
         if parsed.documents:
             lines.append(f"📄 Документы: {_safe(parsed.documents)}")
         if parsed.payment_terms:
@@ -114,8 +94,8 @@ def format_channel_request(
             lines.append(f"🚛 Требования к ТС: {_safe(parsed.vehicle_requirements)}")
 
     if parsed.additional_routes:
-        lines.append(f"🧭 Доп. маршруты: {_safe(parsed.additional_routes, limit=1500)}")
-    lines.extend(_rate_lines(parsed, metrics))
+        lines.append(f"🧭 Доп. маршруты:\n{_safe_block(parsed.additional_routes)}")
+    lines.extend(rate_lines(parsed, metrics))
     if parsed.details:
         lines.append(f"ℹ️ Детали: {_safe(parsed.details, limit=1000)}")
     formatted_phone = format_phone(phone)

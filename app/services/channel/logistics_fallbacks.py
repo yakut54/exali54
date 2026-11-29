@@ -27,7 +27,7 @@ def loading_type(text: str) -> str | None:
 
 
 def unloading_type(text: str) -> str | None:
-    return _keywords(
+    specific = _keywords(
         text,
         (
             ("задняя самосвальная", r"\bзадн\w*\s+самосвал\w*"),
@@ -37,6 +37,9 @@ def unloading_type(text: str) -> str | None:
             ("разгрузка по спискам", r"\bразгрузк\w*\s+по\s+списк\w*"),
         ),
     )
+    if specific:
+        return specific
+    return "выгрузка" if re.search(r"\bвыгрузк\w*", text, re.I) else None
 
 
 def vehicle_requirements(text: str) -> str | None:

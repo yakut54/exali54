@@ -1,14 +1,17 @@
 import json
 import logging
 import re
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import httpx
 from config import settings
 
+from services.channel.basic_fallbacks import contact_name
 from services.channel.dto import ParsedChannelRequest
 from services.channel.fallbacks import apply_fallbacks
+from services.channel.segmentation import apply_primary_only_policy, segment_request_text
 from services.cities_dict import normalize_city_name
 
 logger = logging.getLogger("max-bot.channel.parser")
@@ -54,8 +57,14 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
     if not clean_text or not settings.DEEPSEEK_API_KEY:
         return None
 
+    segmented = segment_request_text(clean_text)
     phone = _phone_fallback(clean_text)
-    llm_text = _PHONE_RE.sub("[PHONE]", clean_text)
+    primary_masked = _PHONE_RE.sub("[PHONE]", segmented.primary)
+    if segmented.additional:
+        additional_masked = _PHONE_RE.sub("[PHONE]", segmented.additional)
+        llm_text = f"ОСНОВНОЙ БЛОК:\n{primary_masked}\n\nДОПОЛНИТЕЛЬНЫЙ БЛОК:\n{additional_masked}"
+    else:
+        llm_text = primary_masked
     headers = {"Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}"}
     body = {
         "model": "deepseek/deepseek-chat",
@@ -113,4 +122,9 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
         additional_routes=_text(data.get("additional_routes")),
         contact_name=_text(data.get("contact_name")),
     )
-    return apply_fallbacks(parsed, clean_text)
+    if segmented.additional:
+        additional = _PHONE_RE.sub("", segmented.additional).strip()
+        parsed = replace(parsed, additional_routes=additional or None)
+    parsed = apply_primary_only_policy(parsed, segmented)
+    parsed = apply_fallbacks(parsed, segmented.primary)
+    return replace(parsed, contact_name=parsed.contact_name or contact_name(clean_text))
