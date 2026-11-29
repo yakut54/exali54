@@ -2,9 +2,10 @@ import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
+from services.channel.dto import ParsedChannelRequest
 from services.channel.formatter import format_channel_request
 from services.channel.metrics import ChannelRequestMetrics, calculate_request_metrics
-from services.channel.request_parser import ParsedChannelRequest, parse_channel_request
+from services.channel.request_parser import parse_channel_request
 from services.channel.validation import ChannelRequestValidation, normalize_phone, validate_channel_request
 
 

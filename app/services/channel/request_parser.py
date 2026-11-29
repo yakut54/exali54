@@ -1,35 +1,19 @@
 import json
 import logging
 import re
-from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import httpx
 from config import settings
 
+from services.channel.dto import ParsedChannelRequest
 from services.cities_dict import normalize_city_name
 
 logger = logging.getLogger("max-bot.channel.parser")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}(?!\d)")
 _PROMPT_PATH = Path(__file__).resolve().parent.parent.parent / "prompts" / "channel_request_parser.txt"
 SYSTEM_PROMPT = _PROMPT_PATH.read_text(encoding="utf-8").strip()
-
-
-@dataclass(frozen=True)
-class ParsedChannelRequest:
-    type: str | None
-    from_city: str | None
-    to_city: str | None
-    cargo_name: str | None
-    body_type: str | None
-    vehicle_type: str | None
-    weight_t: Decimal | None
-    cargo_date: str | None
-    rate_type: str | None
-    rate_value: Decimal | None
-    vat: bool | None
-    phone: str | None
-    details: str | None
 
 
 def _text(value) -> str | None:
@@ -51,11 +35,11 @@ def _decimal(value) -> Decimal | None:
         result = Decimal(raw)
     except (InvalidOperation, ValueError):
         return None
-    return result if result > 0 else None
+    return result if result.is_finite() and result > 0 else None
 
 
 def _phone_fallback(text: str) -> str | None:
-    match = re.search(r"(?<!\d)(?:\+7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}(?!\d)", text)
+    match = _PHONE_RE.search(text)
     if not match:
         return None
     digits = re.sub(r"\D", "", match.group(0))
@@ -69,6 +53,8 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
     if not clean_text or not settings.DEEPSEEK_API_KEY:
         return None
 
+    phone = _phone_fallback(clean_text)
+    llm_text = _PHONE_RE.sub("[PHONE]", clean_text)
     headers = {"Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}"}
     body = {
         "model": "deepseek/deepseek-chat",
@@ -76,7 +62,7 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": clean_text},
+            {"role": "user", "content": llm_text},
         ],
     }
     try:
@@ -100,7 +86,7 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
     to_city = _text(data.get("to_city"))
     rate_type = data.get("rate_type") if data.get("rate_type") in ("total", "per_ton", "per_km") else None
     vat = data.get("vat") if isinstance(data.get("vat"), bool) else None
-    phone = _text(data.get("phone")) or _phone_fallback(clean_text)
+    phone = phone or _text(data.get("phone"))
 
     return ParsedChannelRequest(
         type=request_type,
@@ -116,4 +102,13 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
         vat=vat,
         phone=phone,
         details=_text(data.get("details")),
+        loading_type=_text(data.get("loading_type")),
+        unloading_type=_text(data.get("unloading_type")),
+        documents=_text(data.get("documents")),
+        payment_terms=_text(data.get("payment_terms")),
+        load_type=_text(data.get("load_type")),
+        vehicle_requirements=_text(data.get("vehicle_requirements")),
+        vehicle_dimensions=_text(data.get("vehicle_dimensions")),
+        additional_routes=_text(data.get("additional_routes")),
+        contact_name=_text(data.get("contact_name")),
     )

@@ -1,7 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 from services.channel.metrics import ChannelRequestMetrics
-from services.channel.request_parser import ParsedChannelRequest
+from services.channel.dto import ParsedChannelRequest
 from services.channel.validation import format_phone
 
 
@@ -65,6 +65,18 @@ def format_channel_request(
             lines.append(f"⚖️ Тоннаж: {_weight(parsed.weight_t)} т")
         if parsed.body_type:
             lines.append(f"📐 Кузов: {_safe(parsed.body_type)}")
+        if parsed.vehicle_dimensions:
+            lines.append(f"📏 Габариты: {_safe(parsed.vehicle_dimensions)}")
+        if parsed.load_type:
+            lines.append(f"🔄 Режим: {_safe(parsed.load_type)}")
+        if parsed.cargo_date:
+            lines.append(f"📅 Дата: {_safe(parsed.cargo_date)}")
+        if parsed.vehicle_requirements:
+            lines.append(f"🚛 Требования: {_safe(parsed.vehicle_requirements)}")
+        if parsed.documents:
+            lines.append(f"📄 Документы: {_safe(parsed.documents)}")
+        if parsed.payment_terms:
+            lines.append(f"💳 Оплата: {_safe(parsed.payment_terms)}")
     else:
         lines = ["**🚚 ГРУЗ**"]
         if parsed.from_city and parsed.to_city:
@@ -85,12 +97,27 @@ def format_channel_request(
             lines.append(f"📐 Кузов: {_safe(parsed.body_type)}")
         if parsed.cargo_date:
             lines.append(f"📅 Погрузка: {_safe(parsed.cargo_date)}")
+        if parsed.load_type:
+            lines.append(f"🔄 Режим: {_safe(parsed.load_type)}")
+        if parsed.loading_type:
+            lines.append(f"⬆️ Погрузка: {_safe(parsed.loading_type)}")
+        if parsed.unloading_type:
+            lines.append(f"⬇️ Выгрузка: {_safe(parsed.unloading_type)}")
+        if parsed.documents:
+            lines.append(f"📄 Документы: {_safe(parsed.documents)}")
+        if parsed.payment_terms:
+            lines.append(f"💳 Оплата: {_safe(parsed.payment_terms)}")
+        if parsed.vehicle_requirements:
+            lines.append(f"🚛 Требования к ТС: {_safe(parsed.vehicle_requirements)}")
 
+    if parsed.additional_routes:
+        lines.append(f"🧭 Доп. маршруты: {_safe(parsed.additional_routes, limit=1500)}")
     lines.extend(_rate_lines(parsed, metrics))
     if parsed.details:
         lines.append(f"ℹ️ Детали: {_safe(parsed.details, limit=1000)}")
     formatted_phone = format_phone(phone)
     if formatted_phone:
-        lines.append(f"📞 Телефон: [{formatted_phone}](tel:{phone})")
+        contact = f" · {_safe(parsed.contact_name)}" if parsed.contact_name else ""
+        lines.append(f"📞 Телефон: [{formatted_phone}](tel:{phone}){contact}")
     text = "\n".join(lines)
     return text if len(text) <= 4000 else text[:3997] + "..."

@@ -2,7 +2,7 @@ import logging
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 
-from services.channel.request_parser import ParsedChannelRequest
+from services.channel.dto import ParsedChannelRequest
 from services.distance import get_road_distance_km
 
 logger = logging.getLogger("max-bot.channel.metrics")

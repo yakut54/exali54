@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 
-from services.channel.request_parser import ParsedChannelRequest
+from services.channel.dto import ParsedChannelRequest
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,10 @@ def _has_content(parsed: ParsedChannelRequest) -> bool:
             parsed.cargo_date,
             parsed.rate_value,
             parsed.details,
+            parsed.load_type,
+            parsed.vehicle_requirements,
+            parsed.vehicle_dimensions,
+            parsed.additional_routes,
         )
     )
 
