@@ -24,6 +24,7 @@ from services.users import TAX_LABELS, get_or_create_user, is_free_beta_mode, se
 from bot.parsing.updates import (
     edit_or_send,
     extract_chat_id,
+    extract_chat_type,
     extract_image_urls,
     extract_msg_body,
     extract_start_payload,
@@ -54,6 +55,13 @@ def _spawn(coro: Awaitable) -> None:
     task = asyncio.create_task(coro)
     _background.add(task)
     task.add_done_callback(_background.discard)
+
+
+def _is_channel_update(payload: dict) -> bool:
+    if extract_chat_type(payload) == "channel":
+        return True
+    chat_id = extract_chat_id(payload)
+    return chat_id is not None and chat_id < 0
 
 
 # --------------------------------------------------------------------------- #
@@ -197,9 +205,11 @@ def _resolve_callback(data: str) -> CallbackHandler | None:
 
 
 async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
+    if _is_channel_update(payload):
+        return
     cb = payload.get("callback")
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
-    if not isinstance(cb, dict) or chat_id is None or user_id is None or chat_id < 0:
+    if not isinstance(cb, dict) or chat_id is None or user_id is None:
         return
     cb_id = cb.get("callback_id") if isinstance(cb.get("callback_id"), str) else None
     data = cb.get("payload", "")
@@ -224,8 +234,10 @@ async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
 
 
 async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
+    if _is_channel_update(payload):
+        return
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
-    if user_id is None or (chat_id is not None and chat_id < 0):
+    if user_id is None:
         return
     await clear_user_state(user_id)
     reply = await handle_driver_start(user_id, extract_start_payload(payload))
@@ -298,14 +310,12 @@ _COMMANDS: tuple[tuple[str, Callable[[MessageCtx], Awaitable[None]]], ...] = (
 )
 
 _UNSUPPORTED_PHOTO = (
-    "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.
-
-"
+    "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.\n\n"
     "Если это скриншот заявки или ИНН, пришли текст — я сразу помогу."
 )
 _UNSUPPORTED_ATTACHMENT = (
-    "🎙 Голосовые, файлы и стикеры пока не читаю.
-Пришли маршрут, ставку или ИНН текстом — я помогу."
+    "🎙 Голосовые, файлы и стикеры пока не читаю.\n"
+    "Пришли маршрут, ставку или ИНН текстом — я помогу."
 )
 
 
@@ -349,8 +359,10 @@ def _has_attachments(payload: dict) -> bool:
 
 
 async def _on_message_created(payload: dict, max_client: MaxClient) -> None:
+    if _is_channel_update(payload):
+        return
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
-    if chat_id is None or user_id is None or chat_id < 0:
+    if chat_id is None or user_id is None:
         return
     tax = (await get_or_create_user(user_id))["tax_mode"]
     _, raw_text = extract_msg_body(payload)
@@ -365,7 +377,7 @@ async def _on_message_created(payload: dict, max_client: MaxClient) -> None:
 
 async def handle_update(payload: dict, max_client: MaxClient) -> None:
     update_type = payload.get("update_type")
-    if update_type in ("bot_started", "message_removed", "dialog_cleared"):
+    if update_type == "bot_started":
         await _on_bot_started(payload, max_client)
     elif update_type == "message_callback":
         await _handle_callback(payload, max_client)

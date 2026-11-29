@@ -24,6 +24,23 @@ def extract_chat_id(payload: dict) -> int | None:
     return None
 
 
+def extract_chat_type(payload: dict) -> str | None:
+    containers = [payload]
+    callback = payload.get("callback")
+    if isinstance(callback, dict):
+        containers.append(callback)
+    for container in containers:
+        msg = container.get("message")
+        if not isinstance(msg, dict):
+            continue
+        recipient = msg.get("recipient")
+        if isinstance(recipient, dict) and isinstance(recipient.get("chat_type"), str):
+            return recipient["chat_type"]
+        if isinstance(msg.get("chat_type"), str):
+            return msg["chat_type"]
+    return None
+
+
 def extract_user_id(payload: dict) -> int | None:
     if isinstance(cb := payload.get("callback"), dict) and isinstance(usr := cb.get("user"), dict):
         if (uid := as_int(usr.get("user_id"))) is not None:
