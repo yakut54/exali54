@@ -1,6 +1,8 @@
 TAX_SHORT_NAMES: dict[str, str] = {
     "osno_22": "ОСНО 22%",
+    "usn_22_nds": "УСН + НДС 22%",
     "usn_5_nds": "УСН + НДС 5%",
+    "usn_7_nds": "УСН + НДС 7%",
     "usn_6": "УСН 6% • Рейс",
     "usn_6_agent": "УСН 6% • Агент",
     "usn_15": "УСН 15%",
@@ -31,7 +33,8 @@ def tax_modes_keyboard(current_mode: str) -> list[list[dict]]:
         }
 
     return [
-        [btn("osno_22"), btn("usn_5_nds")],
+        [btn("osno_22"), btn("usn_22_nds")],
+        [btn("usn_5_nds"), btn("usn_7_nds")],
         [btn("usn_6"), btn("usn_6_agent")],
         [btn("usn_15"), {"type": "callback", "text": "← Назад", "payload": "screen:home", "intent": "default"}],
     ]

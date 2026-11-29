@@ -25,9 +25,11 @@ class CalculatorTests(unittest.TestCase):
         expected = {
             "osno_22": Decimal("10450.82"),
             "usn_5_nds": Decimal("29047.62"),
-            "usn_6": Decimal("1934.43"),
-            "usn_6_agent": Decimal("10934.43"),
-            "usn_15": Decimal("6434.43"),
+            "usn_7_nds": Decimal("25700.93"),
+            "usn_22_nds": Decimal("4098.36"),
+            "usn_6": Decimal("4098.36"),
+            "usn_6_agent": Decimal("41524.59"),
+            "usn_15": Decimal("11844.26"),
         }
         for mode, profit in expected.items():
             with self.subTest(mode=mode):

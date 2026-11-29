@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from services.calculations.calc_parse import max_carrier_breakeven
-from services.calculations.calculator import rate_breakdown_by_vat
+from services.calculations.calculator import VAT_DEFAULT_MODES, rate_breakdown_by_vat
 from services.parser import ParsedOrder
 from services.users import TAX_LABELS
 
@@ -57,8 +57,8 @@ def format_need_client_rate_card(parsed: ParsedOrder, distance_km: int | None, d
 
 
 def format_carrier_breakeven(tax_mode: str, client_rate: Decimal, client_vat: bool | None = None) -> str:
-    if client_vat is None:  # как в calc_flow: НДС по умолчанию только на ОСНО и УСН+НДС 5%
-        client_vat = tax_mode in ("osno_22", "usn_5_nds")
+    if client_vat is None:
+        client_vat = tax_mode in VAT_DEFAULT_MODES
     no_vat, with_vat = max_carrier_breakeven(tax_mode, client_rate, client_vat)
     limit = f"**{fmt_money(no_vat)} ₽** (без НДС)"
     if with_vat is not None:

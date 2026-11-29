@@ -3,19 +3,21 @@ from decimal import Decimal, InvalidOperation
 
 from bot.ui.screens import fmt_money, vat_tag
 
-from services.calculations.calculator import usn_max_carrier_rate
+from services.calculations.calculator import VAT_DEFAULT_MODES, usn_max_carrier_rate
 from services.parser import ParsedOrder
 
 
 def max_carrier_breakeven(
     tax_mode: str, client_rate: Decimal, client_vat: bool = False
 ) -> tuple[Decimal, Decimal | None]:
-    """(макс. ставка перевозчика без НДС, она же с НДС — только для ОСНО)."""
+    """(макс. ставка перевозчика без НДС, она же с НДС — для ОСНО и УСН+НДС 22%)."""
     if tax_mode == "osno_22":
         return client_rate * Decimal("100") / Decimal("122"), client_rate
-    if tax_mode == "usn_5_nds":
-        return (client_rate * Decimal("100") / Decimal("105")) * Decimal("0.94"), None
-    if tax_mode in ("usn_6", "usn_6_agent", "usn_15"):
+    if tax_mode == "usn_22_nds":
+        no_vat = usn_max_carrier_rate(tax_mode, client_rate, client_vat, carrier_vat=False)
+        with_vat = usn_max_carrier_rate(tax_mode, client_rate, client_vat, carrier_vat=True)
+        return no_vat, with_vat
+    if tax_mode in ("usn_5_nds", "usn_7_nds", "usn_6", "usn_6_agent", "usn_15"):
         return usn_max_carrier_rate(tax_mode, client_rate, client_vat), None
     return Decimal("0"), None
 
@@ -23,7 +25,7 @@ def max_carrier_breakeven(
 def pick_client_offer(parsed: ParsedOrder, tax_mode: str) -> tuple[Decimal, bool | None, str | None]:
     if parsed.client_alt_rate is None:
         return parsed.client_rate, parsed.client_vat, None
-    wants_vat = tax_mode in ("osno_22", "usn_5_nds")
+    wants_vat = tax_mode in VAT_DEFAULT_MODES
     if wants_vat and parsed.client_alt_vat is True and parsed.client_vat is not True:
         return parsed.client_alt_rate, True, f"Взял ставку с НДС: {fmt_money(parsed.client_alt_rate)} ₽"
     if not wants_vat and parsed.client_alt_vat is False and parsed.client_vat is not False:

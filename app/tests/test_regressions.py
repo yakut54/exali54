@@ -7,7 +7,7 @@ from services import users
 from services.calculations.calc_parse import max_carrier_breakeven
 from services.calculations.calculator import calculate_margin
 
-MODES = ["osno_22", "usn_5_nds", "usn_6", "usn_6_agent", "usn_15"]
+MODES = ["osno_22", "usn_5_nds", "usn_7_nds", "usn_22_nds", "usn_6", "usn_6_agent", "usn_15"]
 CENT = Decimal("0.05")  # допуск на округление до копеек
 
 
@@ -32,7 +32,7 @@ class StopPriceTests(unittest.TestCase):
 
     def test_carrier_breakeven_gives_zero_profit(self):
         client = Decimal("200000")
-        for mode in ("usn_6", "usn_6_agent", "usn_15"):
+        for mode in ("usn_6", "usn_6_agent", "usn_15", "usn_5_nds", "usn_7_nds", "usn_22_nds"):
             for client_vat in (False, True):
                 with self.subTest(mode=mode, client_vat=client_vat):
                     limit, _ = max_carrier_breakeven(mode, client, client_vat)

@@ -7,7 +7,7 @@ from bot.ui.screens import fmt_money, format_calc_card
 from bot.ui.step_cards import format_carrier_breakeven, format_need_carrier_rate_card, format_need_client_rate_card
 
 from services.calculations.calc_parse import parse_carrier_reply, pick_client_offer, solve_rate_for_target_profit
-from services.calculations.calculator import calculate_margin
+from services.calculations.calculator import VAT_DEFAULT_MODES, calculate_margin
 from services.distance import get_road_distance_km
 from services.orders import (
     clear_user_state,
@@ -65,7 +65,7 @@ async def build_calc_reply(user_id: int, raw_text: str, tax_mode: str) -> tuple[
                 c_vat = (
                     bool(order["client_vat"])
                     if order["client_vat"] is not None
-                    else (tax_mode in ("osno_22", "usn_5_nds"))
+                    else (tax_mode in VAT_DEFAULT_MODES)
                 )
                 w_t = Decimal(str(order["weight_t"])) if order.get("weight_t") is not None else None
                 d_km = Decimal(str(order["deadhead_km"])) if order.get("deadhead_km") is not None else None
@@ -163,7 +163,7 @@ async def build_calc_reply(user_id: int, raw_text: str, tax_mode: str) -> tuple[
         ), keep_result_menu_keyboard()
     if parsed.client_rate_type == "per_km" and dist and parsed.distance_km is None:
         client_rate *= dist[0]
-    c_vat_eff = bool(client_vat) if client_vat is not None else (tax_mode in ("osno_22", "usn_5_nds"))
+    c_vat_eff = bool(client_vat) if client_vat is not None else (tax_mode in VAT_DEFAULT_MODES)
     if carrier_rate is None:
         order_id = await create_order(user_id, raw_text, parsed, client_rate, client_vat, status="draft")
         await set_user_state(user_id, "wait_carrier_rate", order_id=order_id)
