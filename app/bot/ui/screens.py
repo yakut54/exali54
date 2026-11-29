@@ -1,7 +1,7 @@
 from decimal import Decimal
 
-from services.inn.antifraud import InnReport
 from services.calculations.calculator import CalcResult
+from services.inn.antifraud import InnReport
 from services.users import TAX_LABELS
 
 
@@ -111,7 +111,11 @@ def format_inn_card(report: InnReport) -> str:
         lines.append(f"Руководитель: {report.manager}")
     if report.okved:
         lines.append(f"ОКВЭД: {report.okved}")
-        profile = "✅ Грузоперевозки и экспедирование" if report.okved.startswith(("49.41", "49.42", "52.29", "52.10", "52.21")) else "⚠️ Непрофильный ОКВЭД — проверь договор"
+        profile = (
+            "✅ Грузоперевозки и экспедирование"
+            if report.okved.startswith(("49.41", "49.42", "52.29", "52.10", "52.21"))
+            else "⚠️ Непрофильный ОКВЭД — проверь договор"
+        )
         lines.append(f"Профиль: {profile}")
     if report.address:
         lines.append(f"Адрес: {report.address}")

@@ -5,13 +5,12 @@ import json
 import logging
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
-
-from bot.transport.client import WEBHOOK_URL, MaxClient
 from bot.handlers import handle_update
+from bot.transport.client import WEBHOOK_URL, MaxClient
 from config import settings
 from db import claim_update, close_db_pool, init_db_pool
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,9 +64,7 @@ async def lifespan(app: FastAPI):
     await init_db_pool()
     logger.info("Database pool started")
 
-    registration_task = asyncio.create_task(
-        _register_webhook_forever(), name="max-webhook-registration"
-    )
+    registration_task = asyncio.create_task(_register_webhook_forever(), name="max-webhook-registration")
 
     try:
         yield

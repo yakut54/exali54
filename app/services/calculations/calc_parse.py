@@ -2,20 +2,21 @@ import re
 from decimal import Decimal, InvalidOperation
 
 from bot.ui.screens import fmt_money, vat_tag
+
+from services.calculations.calculator import usn_max_carrier_rate
 from services.parser import ParsedOrder
 
 
-def max_carrier_breakeven(tax_mode: str, client_rate: Decimal) -> tuple[Decimal, Decimal | None]:
+def max_carrier_breakeven(
+    tax_mode: str, client_rate: Decimal, client_vat: bool = False
+) -> tuple[Decimal, Decimal | None]:
+    """(макс. ставка перевозчика без НДС, она же с НДС — только для ОСНО)."""
     if tax_mode == "osno_22":
         return client_rate * Decimal("100") / Decimal("122"), client_rate
     if tax_mode == "usn_5_nds":
         return (client_rate * Decimal("100") / Decimal("105")) * Decimal("0.94"), None
-    if tax_mode == "usn_6":
-        return client_rate * Decimal("0.94"), None
-    if tax_mode == "usn_6_agent":
-        return client_rate, None
-    if tax_mode == "usn_15":
-        return client_rate * Decimal("0.99"), None
+    if tax_mode in ("usn_6", "usn_6_agent", "usn_15"):
+        return usn_max_carrier_rate(tax_mode, client_rate, client_vat), None
     return Decimal("0"), None
 
 
@@ -52,21 +53,37 @@ def format_cargo_post(order: dict, distance_km: int | None = None) -> str:
 
 
 def solve_rate_for_target_profit(
-    tax_mode: str, target_profit: Decimal, client_rate: Decimal | None,
-    carrier_rate: Decimal | None, client_vat: bool, carrier_vat: bool,
-    weight_t: Decimal | None = None, deadhead_km: Decimal | None = None,
+    tax_mode: str,
+    target_profit: Decimal,
+    client_rate: Decimal | None,
+    carrier_rate: Decimal | None,
+    client_vat: bool,
+    carrier_vat: bool,
+    weight_t: Decimal | None = None,
+    deadhead_km: Decimal | None = None,
     route_km: int | None = None,
 ) -> Decimal | None:
     from services.calculations.calculator import calculate_margin
+
     if (client_rate is None) == (carrier_rate is None):
         return None
     if client_rate is not None:
-        if calculate_margin(tax_mode, client_rate, Decimal("0"), client_vat, carrier_vat, weight_t, deadhead_km, route_km).net_profit < target_profit:
+        if (
+            calculate_margin(
+                tax_mode, client_rate, Decimal("0"), client_vat, carrier_vat, weight_t, deadhead_km, route_km
+            ).net_profit
+            < target_profit
+        ):
             return None
         lo, hi = Decimal("0"), client_rate
         for _ in range(30):
             mid = ((lo + hi) / 2).quantize(Decimal("1"))
-            if calculate_margin(tax_mode, client_rate, mid, client_vat, carrier_vat, weight_t, deadhead_km, route_km).net_profit >= target_profit:
+            if (
+                calculate_margin(
+                    tax_mode, client_rate, mid, client_vat, carrier_vat, weight_t, deadhead_km, route_km
+                ).net_profit
+                >= target_profit
+            ):
                 lo = mid
             else:
                 hi = mid
@@ -74,11 +91,23 @@ def solve_rate_for_target_profit(
     lo, hi = carrier_rate, carrier_rate * 5 + Decimal("500000")
     for _ in range(30):
         mid = ((lo + hi) / 2).quantize(Decimal("1"))
-        if calculate_margin(tax_mode, mid, carrier_rate, client_vat, carrier_vat, weight_t, deadhead_km, route_km).net_profit >= target_profit:
+        if (
+            calculate_margin(
+                tax_mode, mid, carrier_rate, client_vat, carrier_vat, weight_t, deadhead_km, route_km
+            ).net_profit
+            >= target_profit
+        ):
             hi = mid
         else:
             lo = mid
-    return hi if calculate_margin(tax_mode, hi, carrier_rate, client_vat, carrier_vat, weight_t, deadhead_km, route_km).net_profit >= target_profit else None
+    return (
+        hi
+        if calculate_margin(
+            tax_mode, hi, carrier_rate, client_vat, carrier_vat, weight_t, deadhead_km, route_km
+        ).net_profit
+        >= target_profit
+        else None
+    )
 
 
 def parse_carrier_reply(text: str) -> tuple[Decimal | None, bool | None]:

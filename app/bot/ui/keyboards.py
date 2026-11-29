@@ -47,20 +47,45 @@ def keep_result_menu_keyboard() -> list[list[dict]]:
 
 def calc_result_keyboard(order_id: int) -> list[list[dict]]:
     return [
-        [{"type": "callback", "text": "✏️ Другая ставка перевозчика", "payload": f"calc:recalc:{order_id}", "intent": "default"}],
-        [{"type": "callback", "text": "📋 Пост для поиска машины", "payload": f"calc:post:{order_id}", "intent": "default"}],
+        [
+            {
+                "type": "callback",
+                "text": "✏️ Другая ставка перевозчика",
+                "payload": f"calc:recalc:{order_id}",
+                "intent": "default",
+            }
+        ],
+        [
+            {
+                "type": "callback",
+                "text": "📋 Пост для поиска машины",
+                "payload": f"calc:post:{order_id}",
+                "intent": "default",
+            }
+        ],
         [{"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"}],
     ]
 
 
 def ttn_driver_keyboard() -> list[list[dict]]:
-    return [[{"type": "callback", "text": "✅ Готово (отправить PDF логисту)", "payload": "ttn:done", "intent": "positive"}]]
+    return [
+        [{"type": "callback", "text": "✅ Готово (отправить PDF логисту)", "payload": "ttn:done", "intent": "positive"}]
+    ]
 
 
 def ttn_bad_photo_keyboard(has_pages: bool = False) -> list[list[dict]]:
     rows = [[{"type": "callback", "text": "⚠️ Всё равно приложить", "payload": "ttn:force_last", "intent": "default"}]]
     if has_pages:
-        rows.append([{"type": "callback", "text": "✅ Готово (отправить PDF логисту)", "payload": "ttn:done", "intent": "positive"}])
+        rows.append(
+            [
+                {
+                    "type": "callback",
+                    "text": "✅ Готово (отправить PDF логисту)",
+                    "payload": "ttn:done",
+                    "intent": "positive",
+                }
+            ]
+        )
     return rows
 
 

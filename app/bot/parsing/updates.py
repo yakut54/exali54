@@ -1,9 +1,10 @@
 import asyncio
 
+from services.orders import clear_user_state, get_user_state, save_last_mid
+
 from bot.transport.client import MaxClient
 from bot.ui.keyboards import main_menu_keyboard
 from bot.ui.screens import screen_text
-from services.orders import clear_user_state, get_user_state, save_last_mid
 
 
 def as_int(value) -> int | None:
@@ -47,7 +48,12 @@ def extract_msg_body(payload: dict) -> tuple[str | None, str]:
 
 
 async def send_fresh_menu(
-    chat_id: int | None, user_id: int, text: str, buttons: list[list[dict]], max_client: MaxClient, direct_uid: int | None = None
+    chat_id: int | None,
+    user_id: int,
+    text: str,
+    buttons: list[list[dict]],
+    max_client: MaxClient,
+    direct_uid: int | None = None,
 ) -> None:
     st = await get_user_state(user_id)
     if st and (old_mid := st.get("last_mid")) and (old_txt := st.get("last_text")):

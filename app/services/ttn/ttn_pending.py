@@ -1,9 +1,10 @@
 from pathlib import Path
 from uuid import uuid4
 
-from bot.ui.keyboards import ttn_bad_photo_keyboard, ttn_driver_keyboard
+from bot.ui.keyboards import ttn_driver_keyboard
 from config import settings
 from db import get_db_pool
+
 from services.orders import (
     get_user_state,
     pop_pending_ttn_photo,
@@ -20,10 +21,12 @@ def inspect_image(raw: bytes) -> list[str]:
 
 async def has_pages(shipment_id: int) -> bool:
     async with get_db_pool().acquire() as conn:
-        return bool(await conn.fetchval(
-            "SELECT 1 FROM shipment_pages WHERE shipment_id = $1 LIMIT 1",
-            shipment_id,
-        ))
+        return bool(
+            await conn.fetchval(
+                "SELECT 1 FROM shipment_pages WHERE shipment_id = $1 LIMIT 1",
+                shipment_id,
+            )
+        )
 
 
 async def save_pending(driver_uid: int, shipment_id: int, raw: bytes) -> None:
@@ -53,8 +56,7 @@ async def accept_pending(driver_user_id: int, shipment_id: int) -> tuple[str, li
     async with pool.acquire() as conn:
         async with conn.transaction():
             locked = await conn.fetchval(
-                "SELECT id FROM shipments WHERE id = $1 AND driver_user_id = $2 "
-                "AND status = 'waiting' FOR UPDATE",
+                "SELECT id FROM shipments WHERE id = $1 AND driver_user_id = $2 AND status = 'waiting' FOR UPDATE",
                 shipment_id,
                 driver_user_id,
             )
@@ -67,8 +69,7 @@ async def accept_pending(driver_user_id: int, shipment_id: int) -> tuple[str, li
             page_path = file_path.with_name(f"page_{page_num}.jpg")
             file_path.replace(page_path)
             await conn.execute(
-                "INSERT INTO shipment_pages (shipment_id, page_num, file_path) "
-                "VALUES ($1, $2, $3)",
+                "INSERT INTO shipment_pages (shipment_id, page_num, file_path) VALUES ($1, $2, $3)",
                 shipment_id,
                 page_num,
                 str(page_path),

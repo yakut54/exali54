@@ -3,22 +3,20 @@ import secrets
 from pathlib import Path
 
 import img2pdf
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
-
 from config import settings
 from db import get_db_pool
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 _SHIPMENT_FIELDS = "id, token, logist_user_id, logist_chat_id, driver_user_id, status"
 A4_SIZE = (1654, 2339)
 
 
 async def create_shipment(logist_user_id: int, logist_chat_id: int) -> str:
-    token = secrets.token_hex(4)
+    token = secrets.token_hex(12)  # 96 бит, только [0-9a-f] — безопасно для start-параметра
     pool = get_db_pool()
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO shipments (token, logist_user_id, logist_chat_id, status) "
-            "VALUES ($1, $2, $3, 'waiting')",
+            "INSERT INTO shipments (token, logist_user_id, logist_chat_id, status) VALUES ($1, $2, $3, 'waiting')",
             token,
             logist_user_id,
             logist_chat_id,
@@ -36,6 +34,7 @@ async def attach_driver_to_shipment(token: str, driver_user_id: int) -> dict | N
         row = await conn.fetchrow(
             "UPDATE shipments SET driver_user_id = $1 "
             "WHERE token = $2 AND status = 'waiting' "
+            "AND (driver_user_id IS NULL OR driver_user_id = $1) "
             f"RETURNING {_SHIPMENT_FIELDS}",
             driver_user_id,
             _normalize_token(token),
@@ -103,8 +102,7 @@ async def prepare_shipment_pdf(shipment_id: int, driver_user_id: int) -> tuple[d
     pool = get_db_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            f"SELECT {_SHIPMENT_FIELDS} FROM shipments "
-            "WHERE id = $1 AND driver_user_id = $2 AND status = 'waiting'",
+            f"SELECT {_SHIPMENT_FIELDS} FROM shipments WHERE id = $1 AND driver_user_id = $2 AND status = 'waiting'",
             shipment_id,
             driver_user_id,
         )

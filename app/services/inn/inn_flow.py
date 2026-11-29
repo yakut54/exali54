@@ -1,9 +1,9 @@
 import re
 
 import httpx
-
 from bot.ui.keyboards import keep_result_menu_keyboard
 from bot.ui.screens import format_inn_card
+
 from services.inn.antifraud import check_inn
 from services.users import check_and_inc_inn_limit
 
@@ -34,12 +34,9 @@ async def build_inn_reply(user_id: int, raw_text: str) -> tuple[str, list[list[d
     except ValueError as exc:
         return f"⚠️ {exc}", keep_result_menu_keyboard()
     except RuntimeError:
-        return ("⚠️ Проверка ИНН временно недоступна. Попробуй позже.",
-                keep_result_menu_keyboard())
+        return ("⚠️ Проверка ИНН временно недоступна. Попробуй позже.", keep_result_menu_keyboard())
     except httpx.HTTPError:
-        return ("⚠️ Не удалось получить данные из реестра. Попробуй ещё раз через минуту.",
-                keep_result_menu_keyboard())
+        return ("⚠️ Не удалось получить данные из реестра. Попробуй ещё раз через минуту.", keep_result_menu_keyboard())
     if report is None:
-        return (f"🔍 По ИНН `{digits}` ничего не найдено в ЕГРЮЛ/ЕГРИП.",
-                keep_result_menu_keyboard())
+        return (f"🔍 По ИНН `{digits}` ничего не найдено в ЕГРЮЛ/ЕГРИП.", keep_result_menu_keyboard())
     return format_inn_card(report), keep_result_menu_keyboard()

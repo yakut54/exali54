@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import httpx
-
 from config import settings
 from db import get_db_pool
 
@@ -22,8 +21,9 @@ def validate_inn(inn: str) -> bool:
         return False
     if len(value) == 10:
         return _check_digit(value[:9], _WEIGHTS_10) == int(value[9])
-    return (_check_digit(value[:10], _WEIGHTS_11) == int(value[10])
-            and _check_digit(value[:11], _WEIGHTS_12) == int(value[11]))
+    return _check_digit(value[:10], _WEIGHTS_11) == int(value[10]) and _check_digit(value[:11], _WEIGHTS_12) == int(
+        value[11]
+    )
 
 
 @dataclass(frozen=True)
@@ -51,10 +51,12 @@ def _build_report(inn: str, suggestion: dict, from_cache: bool) -> InnReport:
     reg_ms = data.get("registration_date")
     reg_date = (
         datetime.fromtimestamp(reg_ms / 1000, tz=timezone.utc).strftime("%d.%m.%Y")
-        if isinstance(reg_ms, (int, float)) else None
+        if isinstance(reg_ms, (int, float))
+        else None
     )
-    name = (names.get("short_with_opf") or names.get("full_with_opf")
-            or names.get("full") or suggestion.get("value") or "")
+    name = (
+        names.get("short_with_opf") or names.get("full_with_opf") or names.get("full") or suggestion.get("value") or ""
+    )
     return InnReport(
         inn=inn,
         name=name,
@@ -75,8 +77,7 @@ async def check_inn(inn: str) -> InnReport | None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT payload FROM inn_cache WHERE inn = $1 "
-            "AND fetched_at > NOW() - INTERVAL '24 hours'",
+            "SELECT payload FROM inn_cache WHERE inn = $1 AND fetched_at > NOW() - INTERVAL '24 hours'",
             value,
         )
     if row is not None:

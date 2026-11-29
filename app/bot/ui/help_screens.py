@@ -41,16 +41,22 @@ def help_text(section: str | None = None) -> str:
 
 def help_menu_keyboard() -> list[list[dict]]:
     return [
-        [{"type": "callback", "text": "🧮 Калькулятор рейса", "payload": "help:calc", "intent": "default"},
-         {"type": "callback", "text": "🛡 ИНН", "payload": "help:inn", "intent": "default"}],
-        [{"type": "callback", "text": "📄 ТТН", "payload": "help:ttn", "intent": "default"},
-         {"type": "callback", "text": "⚙️ Налоговый режим", "payload": "help:tax", "intent": "default"}],
+        [
+            {"type": "callback", "text": "🧮 Калькулятор рейса", "payload": "help:calc", "intent": "default"},
+            {"type": "callback", "text": "🛡 ИНН", "payload": "help:inn", "intent": "default"},
+        ],
+        [
+            {"type": "callback", "text": "📄 ТТН", "payload": "help:ttn", "intent": "default"},
+            {"type": "callback", "text": "⚙️ Налоговый режим", "payload": "help:tax", "intent": "default"},
+        ],
         [{"type": "callback", "text": "← В меню", "payload": "screen:home", "intent": "default"}],
     ]
 
 
 def help_section_keyboard() -> list[list[dict]]:
-    return [[
-        {"type": "callback", "text": "← Все разделы", "payload": "screen:help", "intent": "default"},
-        {"type": "callback", "text": "🏠 В меню", "payload": "screen:home", "intent": "default"},
-    ]]
+    return [
+        [
+            {"type": "callback", "text": "← Все разделы", "payload": "screen:help", "intent": "default"},
+            {"type": "callback", "text": "🏠 В меню", "payload": "screen:home", "intent": "default"},
+        ]
+    ]

@@ -14,7 +14,9 @@ async def get_or_create_user(user_id: int) -> dict:
     pool = get_db_pool()
     async with pool.acquire() as conn:
         await conn.execute("INSERT INTO users (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", user_id)
-        row = await conn.fetchrow("SELECT user_id, tax_mode, paid_until, created_at FROM users WHERE user_id = $1", user_id)
+        row = await conn.fetchrow(
+            "SELECT user_id, tax_mode, paid_until, created_at FROM users WHERE user_id = $1", user_id
+        )
         return dict(row)
 
 
@@ -57,17 +59,23 @@ async def check_and_inc_inn_limit(user_id: int) -> str | None:
                 "inn_daily_count = CASE WHEN inn_daily_date < CURRENT_DATE THEN 1 ELSE inn_daily_count + 1 END, "
                 "inn_daily_date = CURRENT_DATE "
                 "WHERE user_id = $1 AND (inn_daily_date < CURRENT_DATE OR inn_daily_count < $2) RETURNING user_id",
-                user_id, settings.DAILY_INN_LIMIT,
+                user_id,
+                settings.DAILY_INN_LIMIT,
             )
-            return None if row else f"⚠️ Лимит на сегодня исчерпан: можно проверить до {settings.DAILY_INN_LIMIT} ИНН в день. Попробуй завтра."
+            return (
+                None
+                if row
+                else f"⚠️ Лимит на сегодня исчерпан: можно проверить до {settings.DAILY_INN_LIMIT} ИНН в день. Попробуй завтра."
+            )
         row = await conn.fetchrow(
             "UPDATE users SET inn_total_count = inn_total_count + 1 "
             "WHERE user_id = $1 AND ((paid_until IS NOT NULL AND paid_until > NOW()) OR inn_total_count < $2) RETURNING user_id",
-            user_id, settings.FREE_TRIAL_INN_LIMIT,
+            user_id,
+            settings.FREE_TRIAL_INN_LIMIT,
         )
         if row:
             return None
-            return f"🔒 Бесплатный пакет проверок ИНН закончился.\nPro: **{settings.SUBSCRIPTION_PRICE_RUB} ₽ в месяц** без лимитов."
+        return f"🔒 Бесплатный пакет проверок ИНН закончился.\nPro: **{settings.SUBSCRIPTION_PRICE_RUB} ₽ в месяц** без лимитов."
 
 
 async def is_calc_limit_exceeded(user_id: int) -> str | None:
@@ -79,10 +87,17 @@ async def is_calc_limit_exceeded(user_id: int) -> str | None:
         if free_beta:
             exceeded = await conn.fetchval(
                 "SELECT COUNT(*) >= $2 FROM orders WHERE user_id = $1 AND created_at >= CURRENT_DATE",
-                user_id, settings.DAILY_CALC_LIMIT,
+                user_id,
+                settings.DAILY_CALC_LIMIT,
             )
-            return f"⚠️ Лимит на сегодня исчерпан: доступно до {settings.DAILY_CALC_LIMIT} расчётов в день. Попробуй завтра." if exceeded else None
-        is_pro = await conn.fetchval("SELECT paid_until IS NOT NULL AND paid_until > NOW() FROM users WHERE user_id = $1", user_id)
+            return (
+                f"⚠️ Лимит на сегодня исчерпан: доступно до {settings.DAILY_CALC_LIMIT} расчётов в день. Попробуй завтра."
+                if exceeded
+                else None
+            )
+        is_pro = await conn.fetchval(
+            "SELECT paid_until IS NOT NULL AND paid_until > NOW() FROM users WHERE user_id = $1", user_id
+        )
         if is_pro:
             return None
         used = await conn.fetchval("SELECT COUNT(*) FROM orders WHERE user_id = $1 AND status = 'calculated'", user_id)

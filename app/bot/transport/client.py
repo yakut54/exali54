@@ -1,7 +1,10 @@
 import logging
+
 import httpx
-from bot.transport.documents import download_file as download_document, send_document as send_file
 from config import settings
+
+from bot.transport.documents import download_file as download_document
+from bot.transport.documents import send_document as send_file
 
 logger = logging.getLogger("max-bot.client")
 
@@ -29,9 +32,7 @@ class MaxClient:
     def _build_body(self, text: str, buttons: list[list[dict]] | None) -> dict:
         body: dict = {"text": text, "format": "markdown"}
         if buttons is not None:
-            body["attachments"] = (
-                [{"type": "inline_keyboard", "payload": {"buttons": buttons}}] if buttons else []
-            )
+            body["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}] if buttons else []
         return body
 
     async def send_message(
@@ -49,15 +50,11 @@ class MaxClient:
         else:
             raise ValueError("Either chat_id or user_id is required")
 
-        response = await self._client.post(
-            "/messages", params=params, json=self._build_body(text, buttons)
-        )
+        response = await self._client.post("/messages", params=params, json=self._build_body(text, buttons))
         response.raise_for_status()
         return response.json()
 
-    async def edit_message(
-        self, message_id: str, text: str, buttons: list[list[dict]] | None = None
-    ) -> dict:
+    async def edit_message(self, message_id: str, text: str, buttons: list[list[dict]] | None = None) -> dict:
         response = await self._client.put(
             "/messages", params={"message_id": message_id}, json=self._build_body(text, buttons)
         )
@@ -120,9 +117,15 @@ class MaxClient:
         result = await self.set_webhook(url, secret)
         await self.set_commands()
         me = await self._client.get("/me")
-        if me.is_success and isinstance((data := me.json()), dict) and isinstance(data.get("username"), str) and not settings.MAX_BOT_USERNAME:
+        if (
+            me.is_success
+            and isinstance((data := me.json()), dict)
+            and isinstance(data.get("username"), str)
+            and not settings.MAX_BOT_USERNAME
+        ):
             self.bot_username = data["username"]
         return result
+
     async def download_file(self, url: str) -> bytes:
         return await download_document(url)
 

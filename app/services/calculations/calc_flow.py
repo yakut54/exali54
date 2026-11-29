@@ -1,37 +1,55 @@
+import logging
 from dataclasses import replace
 from decimal import Decimal
-import logging
 
 from bot.ui.keyboards import calc_result_keyboard, keep_result_menu_keyboard
 from bot.ui.screens import fmt_money, format_calc_card
 from bot.ui.step_cards import format_carrier_breakeven, format_need_carrier_rate_card, format_need_client_rate_card
+
 from services.calculations.calc_parse import parse_carrier_reply, pick_client_offer, solve_rate_for_target_profit
 from services.calculations.calculator import calculate_margin
 from services.distance import get_road_distance_km
-from services.orders import clear_user_state, complete_order_carrier, create_order, get_order, get_user_state, set_user_state
+from services.orders import (
+    clear_user_state,
+    complete_order_carrier,
+    create_order,
+    get_order,
+    get_user_state,
+    set_user_state,
+)
 from services.parser import parse_order_text
 from services.users import is_calc_limit_exceeded, log_parse_failure
 
 logger = logging.getLogger("max-bot.calc")
 
+
 def _is_route_only(parsed) -> bool:
-    return bool(parsed.from_city and parsed.to_city) and not any((
-        parsed.weight_t, parsed.cargo_name, parsed.body_type, parsed.cargo_date,
-        parsed.deadhead_km, parsed.target_profit, parsed.carrier_rate, parsed.is_cash,
-    ))
+    return bool(parsed.from_city and parsed.to_city) and not any(
+        (
+            parsed.weight_t,
+            parsed.cargo_name,
+            parsed.body_type,
+            parsed.cargo_date,
+            parsed.deadhead_km,
+            parsed.target_profit,
+            parsed.carrier_rate,
+            parsed.is_cash,
+        )
+    )
 
 
 def _distance_card(parsed, dist) -> tuple[str, list[list[dict]]]:
     route = f"📍 {parsed.from_city} → {parsed.to_city}"
     if not dist:
-        return f"⚠️ Не удалось определить расстояние между **{parsed.from_city}** и **{parsed.to_city}**.", keep_result_menu_keyboard()
+        return (
+            f"⚠️ Не удалось определить расстояние между **{parsed.from_city}** и **{parsed.to_city}**.",
+            keep_result_menu_keyboard(),
+        )
     approx = "~" if dist[1] else ""
     return f"{route}\n🛣 Расстояние по автодорогам: **{approx}{dist[0]} км**", keep_result_menu_keyboard()
 
 
-async def build_calc_reply(
-    user_id: int, raw_text: str, tax_mode: str
-) -> tuple[str, list[list[dict]]]:
+async def build_calc_reply(user_id: int, raw_text: str, tax_mode: str) -> tuple[str, list[list[dict]]]:
     """Вернуть (текст_ответа, клавиатура) для расчёта рейса."""
     state_row = await get_user_state(user_id)
     carrier_step = bool(state_row and state_row["state"] == "wait_carrier_rate" and state_row["order_id"])
@@ -44,14 +62,37 @@ async def build_calc_reply(
             order = await get_order(state_row["order_id"], user_id)
             if order and order["client_rate"]:
                 c_rate = Decimal(str(order["client_rate"]))
-                c_vat = bool(order["client_vat"]) if order["client_vat"] is not None else (tax_mode in ("osno_22", "usn_5_nds"))
+                c_vat = (
+                    bool(order["client_vat"])
+                    if order["client_vat"] is not None
+                    else (tax_mode in ("osno_22", "usn_5_nds"))
+                )
                 w_t = Decimal(str(order["weight_t"])) if order.get("weight_t") is not None else None
                 d_km = Decimal(str(order["deadhead_km"])) if order.get("deadhead_km") is not None else None
                 dist = await get_road_distance_km(order["route_from"], order["route_to"])
-                res = calculate_margin(tax_mode, c_rate, carrier_rate, client_vat=c_vat, carrier_vat=bool(carrier_vat), weight_t=w_t, deadhead_km=d_km, route_km=dist[0] if dist else None)
+                res = calculate_margin(
+                    tax_mode,
+                    c_rate,
+                    carrier_rate,
+                    client_vat=c_vat,
+                    carrier_vat=bool(carrier_vat),
+                    weight_t=w_t,
+                    deadhead_km=d_km,
+                    route_km=dist[0] if dist else None,
+                )
                 await complete_order_carrier(order["id"], carrier_rate, carrier_vat, res.net_profit)
                 await clear_user_state(user_id)
-                card = format_calc_card(order["route_from"], order["route_to"], w_t, res, order["client_vat"], carrier_vat, [], distance_km=dist[0] if dist else None, distance_approx=dist[1] if dist else False)
+                card = format_calc_card(
+                    order["route_from"],
+                    order["route_to"],
+                    w_t,
+                    res,
+                    order["client_vat"],
+                    carrier_vat,
+                    [],
+                    distance_km=dist[0] if dist else None,
+                    distance_approx=dist[1] if dist else False,
+                )
                 return card, calc_result_keyboard(order["id"])
         await clear_user_state(user_id)
     order = None
@@ -70,8 +111,13 @@ async def build_calc_reply(
     dist = await get_road_distance_km(parsed.from_city, parsed.to_city)
     logger.info(
         "Parsed request: user=%s route=%s->%s client_rate=%s type=%s vat=%s distance=%s",
-        user_id, parsed.from_city, parsed.to_city, parsed.client_rate,
-        parsed.client_rate_type, parsed.client_vat, dist[0] if dist else None,
+        user_id,
+        parsed.from_city,
+        parsed.to_city,
+        parsed.client_rate,
+        parsed.client_rate_type,
+        parsed.client_vat,
+        dist[0] if dist else None,
     )
     client_rate, client_vat, fork_note = pick_client_offer(parsed, tax_mode)
     if client_step and order:
@@ -81,15 +127,23 @@ async def build_calc_reply(
             cargo_name=order.get("cargo_info"),
             body_type=order.get("body_type"),
             cargo_date=order.get("cargo_date"),
-            deadhead_km=Decimal(str(order["deadhead_km"])) if order.get("deadhead_km") is not None else parsed.deadhead_km,
+            deadhead_km=Decimal(str(order["deadhead_km"]))
+            if order.get("deadhead_km") is not None
+            else parsed.deadhead_km,
         )
     carrier_rate = parsed.carrier_rate
     extra_notes = ([fork_note] if fork_note else []) + list(parsed.warnings)
     if parsed.target_profit is not None and ((client_rate is None) != (carrier_rate is None)):
         target = solve_rate_for_target_profit(
-            tax_mode, parsed.target_profit, client_rate, carrier_rate,
-            bool(client_vat), bool(parsed.carrier_vat), parsed.weight_t,
-            parsed.deadhead_km, dist[0] if dist else None,
+            tax_mode,
+            parsed.target_profit,
+            client_rate,
+            carrier_rate,
+            bool(client_vat),
+            bool(parsed.carrier_vat),
+            parsed.weight_t,
+            parsed.deadhead_km,
+            dist[0] if dist else None,
         )
         if target is None:
             return "⚠️ При этой ставке желаемая прибыль недостижима после налогов.", keep_result_menu_keyboard()
@@ -104,17 +158,48 @@ async def build_calc_reply(
             return _distance_card(parsed, dist)
         order_id = await create_order(user_id, raw_text, parsed, None, None, status="need_client_rate")
         await set_user_state(user_id, "wait_client_rate", order_id=order_id)
-        return format_need_client_rate_card(parsed, dist[0] if dist else None, dist[1] if dist else False), keep_result_menu_keyboard()
+        return format_need_client_rate_card(
+            parsed, dist[0] if dist else None, dist[1] if dist else False
+        ), keep_result_menu_keyboard()
     if parsed.client_rate_type == "per_km" and dist and parsed.distance_km is None:
         client_rate *= dist[0]
     c_vat_eff = bool(client_vat) if client_vat is not None else (tax_mode in ("osno_22", "usn_5_nds"))
     if carrier_rate is None:
         order_id = await create_order(user_id, raw_text, parsed, client_rate, client_vat, status="draft")
         await set_user_state(user_id, "wait_carrier_rate", order_id=order_id)
-        return format_need_carrier_rate_card(parsed, tax_mode, client_rate, client_vat, dist[0] if dist else None, dist[1] if dist else False, extra_notes), keep_result_menu_keyboard()
-    res = calculate_margin(tax_mode, client_rate, carrier_rate, client_vat=c_vat_eff, carrier_vat=bool(parsed.carrier_vat), weight_t=parsed.weight_t, deadhead_km=parsed.deadhead_km, route_km=dist[0] if dist else None)
-    order_id = await create_order(user_id, raw_text, parsed, client_rate, client_vat, margin=res.net_profit, status="calculated")
-    card = format_calc_card(parsed.from_city, parsed.to_city, parsed.weight_t, res, client_vat, parsed.carrier_vat, extra_notes, distance_km=dist[0] if dist else None, distance_approx=dist[1] if dist else False)
+        return format_need_carrier_rate_card(
+            parsed,
+            tax_mode,
+            client_rate,
+            client_vat,
+            dist[0] if dist else None,
+            dist[1] if dist else False,
+            extra_notes,
+        ), keep_result_menu_keyboard()
+    res = calculate_margin(
+        tax_mode,
+        client_rate,
+        carrier_rate,
+        client_vat=c_vat_eff,
+        carrier_vat=bool(parsed.carrier_vat),
+        weight_t=parsed.weight_t,
+        deadhead_km=parsed.deadhead_km,
+        route_km=dist[0] if dist else None,
+    )
+    order_id = await create_order(
+        user_id, raw_text, parsed, client_rate, client_vat, margin=res.net_profit, status="calculated"
+    )
+    card = format_calc_card(
+        parsed.from_city,
+        parsed.to_city,
+        parsed.weight_t,
+        res,
+        client_vat,
+        parsed.carrier_vat,
+        extra_notes,
+        distance_km=dist[0] if dist else None,
+        distance_approx=dist[1] if dist else False,
+    )
     return card, calc_result_keyboard(order_id)
 
 
@@ -129,6 +214,6 @@ async def start_recalc_carrier(user_id: int, order_id: int, tax_mode: str) -> st
         "✏️ **Пересчитаем ставку перевозчика**\n"
         f"📍 {order['route_from'] or 'Откуда'} → {order['route_to'] or 'Куда'}\n"
         f"Заказчик: **{fmt_money(client_rate)} ₽**\n"
-        f"{format_carrier_breakeven(tax_mode, client_rate)}\n\n"
+        f"{format_carrier_breakeven(tax_mode, client_rate, order.get('client_vat'))}\n\n"
         "Пришли новую ставку, например: `105 ип` или `115 с ндс`."
     )

@@ -1,18 +1,201 @@
+"""Маршрутизация апдейтов MAX: callback-кнопки, команды и свободный текст."""
+
 import asyncio
-from bot.transport.client import MaxClient
-from bot.ui.help_screens import help_menu_keyboard, help_section_keyboard, help_text
-from bot.ui.keyboards import admin_keyboard, back_to_home_keyboard, keep_result_menu_keyboard, main_menu_keyboard, tax_modes_keyboard, ttn_driver_keyboard
-from bot.ui.screens import screen_text
-from bot.parsing.updates import edit_or_send, extract_chat_id, extract_image_urls, extract_msg_body, extract_start_payload, extract_user_id, send_fresh_menu, send_home_screen
+import contextlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
 from config import settings
 from services.admin import admin_callback, admin_panel_text, run_broadcast
-from services.calculations.calc_parse import format_cargo_post
 from services.calculations.calc_flow import build_calc_reply, start_recalc_carrier
+from services.calculations.calc_parse import format_cargo_post
+from services.distance import get_road_distance_km
 from services.inn.inn_flow import build_inn_reply, is_inn_text, is_order_text
 from services.orders import clear_user_state, get_order, get_user_state, set_user_state
-from services.distance import get_road_distance_km
-from services.ttn.ttn_flow import accept_pending_ttn_photo, finish_driver_ttn, handle_driver_photos, handle_driver_start, start_ttn_for_logist
+from services.ttn.ttn_flow import (
+    finish_driver_ttn,
+    handle_driver_photos,
+    handle_driver_start,
+    start_ttn_for_logist,
+)
+from services.ttn.ttn_pending import accept_pending as accept_pending_ttn_photo
 from services.users import TAX_LABELS, get_or_create_user, is_free_beta_mode, set_user_tax_mode
+
+from bot.parsing.updates import (
+    edit_or_send,
+    extract_chat_id,
+    extract_image_urls,
+    extract_msg_body,
+    extract_start_payload,
+    extract_user_id,
+    send_fresh_menu,
+    send_home_screen,
+)
+from bot.transport.client import MaxClient
+from bot.ui.help_screens import help_menu_keyboard, help_section_keyboard, help_text
+from bot.ui.keyboards import (
+    admin_keyboard,
+    back_to_home_keyboard,
+    keep_result_menu_keyboard,
+    main_menu_keyboard,
+    tax_modes_keyboard,
+    ttn_driver_keyboard,
+)
+from bot.ui.screens import screen_text
+
+Keyboard = list[list[dict]]
+
+# Ссылки на фоновые задачи: без них event loop держит лишь слабую ссылку,
+# и задача может быть собрана GC до завершения.
+_background: set[asyncio.Task] = set()
+
+
+def _spawn(coro: Awaitable) -> None:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+# --------------------------------------------------------------------------- #
+# Callback-кнопки
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class CallbackCtx:
+    chat_id: int
+    user_id: int
+    mid: str | None
+    old_text: str
+    tax: str
+    data: str
+    client: MaxClient
+
+    async def edit(self, text: str, kb: Keyboard) -> None:
+        await edit_or_send(self.chat_id, self.user_id, self.mid, text, kb, self.client)
+
+    async def fresh(self, text: str, kb: Keyboard) -> None:
+        await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
+
+
+async def _cb_home_new(ctx: CallbackCtx) -> None:
+    await send_home_screen(ctx.chat_id, ctx.user_id, ctx.mid, ctx.old_text, ctx.tax, ctx.client)
+
+
+async def _cb_help(ctx: CallbackCtx) -> None:
+    await clear_user_state(ctx.user_id)
+    await ctx.edit(help_text(), help_menu_keyboard())
+
+
+async def _cb_help_section(ctx: CallbackCtx) -> None:
+    await ctx.edit(help_text(ctx.data.removeprefix("help:")), help_section_keyboard())
+
+
+async def _cb_home_or_calc(ctx: CallbackCtx) -> None:
+    await clear_user_state(ctx.user_id)
+    screen = ctx.data.removeprefix("screen:")
+    kb = main_menu_keyboard() if screen == "home" else back_to_home_keyboard()
+    await ctx.edit(screen_text(screen, ctx.tax), kb)
+
+
+async def _cb_tax_screen(ctx: CallbackCtx) -> None:
+    await ctx.edit(screen_text("tax", ctx.tax), tax_modes_keyboard(ctx.tax))
+
+
+async def _cb_tax_set(ctx: CallbackCtx) -> None:
+    new_tax = ctx.data.removeprefix("tax:")
+    if new_tax not in TAX_LABELS:
+        return
+    await set_user_tax_mode(ctx.user_id, new_tax)
+    await ctx.edit(screen_text("tax", new_tax), tax_modes_keyboard(new_tax))
+
+
+async def _cb_inn_screen(ctx: CallbackCtx) -> None:
+    await set_user_state(ctx.user_id, "wait_inn")
+    await ctx.edit(screen_text("inn", ctx.tax), back_to_home_keyboard())
+
+
+async def _cb_ttn_screen(ctx: CallbackCtx) -> None:
+    reply, kb = await start_ttn_for_logist(ctx.user_id, ctx.chat_id, ctx.client.bot_username)
+    await ctx.fresh(reply, kb)
+
+
+async def _cb_ttn_finish(ctx: CallbackCtx) -> None:
+    """«✅ Готово» и «Всё равно приложить» у водителя."""
+    if ctx.mid and ctx.old_text:
+        with contextlib.suppress(Exception):
+            await ctx.client.edit_message(ctx.mid, ctx.old_text, [])
+    state = await get_user_state(ctx.user_id) or {}
+    shipment_id = state.get("order_id")
+    if state.get("state") != "wait_ttn_photo" or not shipment_id:
+        await ctx.fresh("ℹ️ Этот рейс уже закрыт. PDF уже отправлен логисту.", keep_result_menu_keyboard())
+    elif ctx.data == "ttn:done":
+        await ctx.fresh(await finish_driver_ttn(ctx.user_id, shipment_id, ctx.client), keep_result_menu_keyboard())
+    else:
+        reply, kb = await accept_pending_ttn_photo(ctx.user_id, shipment_id)
+        await ctx.fresh(reply, kb or ttn_driver_keyboard())
+
+
+async def _cb_recalc(ctx: CallbackCtx) -> None:
+    order_id = ctx.data.removeprefix("calc:recalc:")
+    if not order_id.isdigit():
+        return
+    if reply := await start_recalc_carrier(ctx.user_id, int(order_id), ctx.tax):
+        await ctx.fresh(reply, back_to_home_keyboard())
+
+
+async def _cb_cargo_post(ctx: CallbackCtx) -> None:
+    order_id = ctx.data.removeprefix("calc:post:")
+    if not order_id.isdigit():
+        return
+    order = await get_order(int(order_id), ctx.user_id)
+    if not order:
+        return
+    distance = await get_road_distance_km(order["route_from"], order["route_to"])
+    await ctx.fresh(format_cargo_post(order, distance[0] if distance else None), keep_result_menu_keyboard())
+
+
+async def _cb_admin(ctx: CallbackCtx) -> None:
+    if ctx.user_id != settings.ADMIN_USER_ID:
+        return
+    reply, kb = await admin_callback(ctx.user_id, ctx.data)
+    await ctx.edit(reply, kb)
+
+
+CallbackHandler = Callable[[CallbackCtx], Awaitable[None]]
+
+# Точное совпадение payload → обработчик.
+_CALLBACK_EXACT: dict[str, CallbackHandler] = {
+    "screen:home_new": _cb_home_new,
+    "screen:help": _cb_help,
+    "screen:home": _cb_home_or_calc,
+    "screen:calc": _cb_home_or_calc,
+    "screen:tax": _cb_tax_screen,
+    "screen:inn": _cb_inn_screen,
+    "screen:ttn": _cb_ttn_screen,
+    "ttn:done": _cb_ttn_finish,
+    "ttn:force_last": _cb_ttn_finish,
+}
+
+# Префикс payload → обработчик (проверяются по порядку).
+_CALLBACK_PREFIX: tuple[tuple[str, CallbackHandler], ...] = (
+    ("help:", _cb_help_section),
+    ("tax:", _cb_tax_set),
+    ("calc:recalc:", _cb_recalc),
+    ("calc:post:", _cb_cargo_post),
+    ("admin:", _cb_admin),
+)
+
+
+def _resolve_callback(data: str) -> CallbackHandler | None:
+    if handler := _CALLBACK_EXACT.get(data):
+        return handler
+    for prefix, handler in _CALLBACK_PREFIX:
+        if data.startswith(prefix):
+            return handler
+    return None
+
+
 async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
     cb = payload.get("callback")
     chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
@@ -20,114 +203,168 @@ async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
         return
     cb_id = cb.get("callback_id") if isinstance(cb.get("callback_id"), str) else None
     data = cb.get("payload", "")
-    mid, old_text = extract_msg_body(payload)
     if not isinstance(data, str):
         return
-    data = "screen:calc" if data == "screen:dist" else data
+    mid, old_text = extract_msg_body(payload)
+    if data == "screen:dist":  # старая кнопка «Расстояние» теперь живёт внутри калькулятора
+        data = "screen:calc"
     if cb_id:
         toast = f"✅ {TAX_LABELS.get(data.removeprefix('tax:'), '')}" if data.startswith("tax:") else "⏳"
-        asyncio.create_task(max_client.answer_callback(cb_id, notification=toast))
+        _spawn(max_client.answer_callback(cb_id, notification=toast))
+    handler = _resolve_callback(data)
+    if handler is None:
+        return
     tax = (await get_or_create_user(user_id))["tax_mode"]
-    if data == "screen:home_new":
-        await send_home_screen(chat_id, user_id, mid, old_text, tax, max_client)
-    elif data == "screen:help":
-        await clear_user_state(user_id); await edit_or_send(chat_id, user_id, mid, help_text(), help_menu_keyboard(), max_client)
-    elif data.startswith("help:"):
-        await edit_or_send(chat_id, user_id, mid, help_text(data.removeprefix("help:")), help_section_keyboard(), max_client)
-    elif data in ("screen:home", "screen:calc"):
-        await clear_user_state(user_id)
-        await edit_or_send(chat_id, user_id, mid, screen_text(data.removeprefix("screen:"), tax), main_menu_keyboard() if data == "screen:home" else back_to_home_keyboard(), max_client)
-    elif data == "screen:tax":
-        await edit_or_send(chat_id, user_id, mid, screen_text("tax", tax), tax_modes_keyboard(tax), max_client)
-    elif data.startswith("tax:"):
-        new_tax = data.removeprefix("tax:")
-        if new_tax in TAX_LABELS:
-            await set_user_tax_mode(user_id, new_tax)
-            await edit_or_send(chat_id, user_id, mid, screen_text("tax", new_tax), tax_modes_keyboard(new_tax), max_client)
-    elif data == "screen:inn":
-        await set_user_state(user_id, "wait_inn")
-        await edit_or_send(chat_id, user_id, mid, screen_text("inn", tax), back_to_home_keyboard(), max_client)
-    elif data == "screen:ttn":
-        reply, kb = await start_ttn_for_logist(user_id, chat_id, max_client.bot_username)
-        await send_fresh_menu(chat_id, user_id, reply, kb, max_client)
-    elif data in ("ttn:done", "ttn:force_last"):
-        if mid and old_text:
-            try:
-                await max_client.edit_message(mid, old_text, [])
-            except Exception:
-                pass
-        st = await get_user_state(user_id) or {}
-        if st.get("state") != "wait_ttn_photo" or not st.get("order_id"):
-            await send_fresh_menu(chat_id, user_id, "ℹ️ Этот рейс уже закрыт. PDF уже отправлен логисту.", keep_result_menu_keyboard(), max_client)
-        elif data == "ttn:done":
-            await send_fresh_menu(chat_id, user_id, await finish_driver_ttn(user_id, st["order_id"], max_client), keep_result_menu_keyboard(), max_client)
-        else:
-            reply, kb = await accept_pending_ttn_photo(user_id, st["order_id"])
-            await send_fresh_menu(chat_id, user_id, reply, kb or ttn_driver_keyboard(), max_client)
-    elif data.startswith("calc:recalc:") and data.removeprefix("calc:recalc:").isdigit():
-        if reply := await start_recalc_carrier(user_id, int(data.removeprefix("calc:recalc:")), tax):
-            await send_fresh_menu(chat_id, user_id, reply, back_to_home_keyboard(), max_client)
-    elif data.startswith("calc:post:") and data.removeprefix("calc:post:").isdigit() and (order := await get_order(int(data.removeprefix("calc:post:")), user_id)):
-        await send_fresh_menu(chat_id, user_id, format_cargo_post(order, (await get_road_distance_km(order["route_from"], order["route_to"]) or (None, False))[0]), keep_result_menu_keyboard(), max_client)
-    elif data.startswith("admin:") and user_id == settings.ADMIN_USER_ID:
-        reply, kb = await admin_callback(user_id, data)
-        await edit_or_send(chat_id, user_id, mid, reply, kb, max_client)
+    await handler(CallbackCtx(chat_id, user_id, mid, old_text, tax, data, max_client))
+
+
+# --------------------------------------------------------------------------- #
+# Сообщения и команды
+# --------------------------------------------------------------------------- #
+
+
+async def _on_bot_started(payload: dict, max_client: MaxClient) -> None:
+    chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
+    if user_id is None:
+        return
+    await clear_user_state(user_id)
+    reply = await handle_driver_start(user_id, extract_start_payload(payload))
+    tax = (await get_or_create_user(user_id))["tax_mode"]
+    await send_fresh_menu(
+        chat_id,
+        user_id,
+        reply or screen_text("home", tax),
+        [] if reply else main_menu_keyboard(),
+        max_client,
+        direct_uid=user_id,
+    )
+
+
+@dataclass(frozen=True)
+class MessageCtx:
+    chat_id: int
+    user_id: int
+    tax: str
+    text: str
+    payload: dict
+    client: MaxClient
+
+    async def fresh(self, text: str, kb: Keyboard) -> None:
+        await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
+
+
+async def _cmd_start(ctx: MessageCtx) -> None:
+    await clear_user_state(ctx.user_id)
+    reply = await handle_driver_start(ctx.user_id, extract_start_payload(ctx.payload))
+    await ctx.fresh(reply or screen_text("home", ctx.tax), [] if reply else main_menu_keyboard())
+
+
+async def _cmd_tax(ctx: MessageCtx) -> None:
+    await clear_user_state(ctx.user_id)
+    await ctx.fresh(screen_text("tax", ctx.tax), tax_modes_keyboard(ctx.tax))
+
+
+async def _cmd_inn(ctx: MessageCtx) -> None:
+    await set_user_state(ctx.user_id, "wait_inn")
+    await ctx.fresh(screen_text("inn", ctx.tax), back_to_home_keyboard())
+
+
+async def _cmd_calc(ctx: MessageCtx) -> None:
+    await clear_user_state(ctx.user_id)
+    await ctx.fresh(screen_text("calc", ctx.tax), back_to_home_keyboard())
+
+
+async def _cmd_help(ctx: MessageCtx) -> None:
+    await clear_user_state(ctx.user_id)
+    await ctx.fresh(help_text(), help_menu_keyboard())
+
+
+async def _cmd_admin(ctx: MessageCtx) -> None:
+    if ctx.user_id != settings.ADMIN_USER_ID:
+        return
+    await clear_user_state(ctx.user_id)
+    free_beta = await is_free_beta_mode()
+    await ctx.fresh(admin_panel_text(free_beta), admin_keyboard(free_beta))
+
+
+# Порядок важен: сопоставление идёт по startswith.
+_COMMANDS: tuple[tuple[str, Callable[[MessageCtx], Awaitable[None]]], ...] = (
+    ("/start", _cmd_start),
+    ("/tax", _cmd_tax),
+    ("/inn", _cmd_inn),
+    ("/calc", _cmd_calc),
+    ("/help", _cmd_help),
+    ("/admin", _cmd_admin),
+)
+
+_UNSUPPORTED_PHOTO = (
+    "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.\n\n"
+    "Если это скриншот заявки или ИНН, пришли текст — я сразу помогу."
+)
+_UNSUPPORTED_ATTACHMENT = (
+    "🎙 Голосовые, файлы и стикеры пока не читаю.\nПришли маршрут, ставку или ИНН текстом — я помогу."
+)
+
+
+async def _on_free_message(ctx: MessageCtx) -> None:
+    """Не команда: состояние диалога решает, что делать с текстом, фото или вложением."""
+    state = await get_user_state(ctx.user_id) or {}
+    name, order_id = state.get("state"), state.get("order_id")
+    is_admin = ctx.user_id == settings.ADMIN_USER_ID
+
+    if name == "wait_ttn_photo" and order_id:
+        reply, kb = await handle_driver_photos(ctx.user_id, order_id, extract_image_urls(ctx.payload), ctx.client)
+        await ctx.fresh(reply, kb)
+    elif name == "wait_broadcast" and is_admin and ctx.text:
+        await clear_user_state(ctx.user_id)
+        free_beta = await is_free_beta_mode()
+        await ctx.fresh(await run_broadcast(ctx.text, ctx.client), admin_keyboard(free_beta))
+    elif extract_image_urls(ctx.payload):
+        await ctx.fresh(_UNSUPPORTED_PHOTO, keep_result_menu_keyboard())
+    elif ctx.text:
+        reply_text, kb = await _text_reply(ctx, name)
+        await ctx.fresh(reply_text, kb)
+    elif _has_attachments(ctx.payload):
+        await ctx.fresh(_UNSUPPORTED_ATTACHMENT, keep_result_menu_keyboard())
+
+
+async def _text_reply(ctx: MessageCtx, state_name: str | None) -> tuple[str, Keyboard]:
+    waiting_inn = state_name == "wait_inn"
+    if waiting_inn and is_order_text(ctx.text):
+        await clear_user_state(ctx.user_id)
+        return await build_calc_reply(ctx.user_id, ctx.text, ctx.tax)
+    if waiting_inn or is_inn_text(ctx.text):
+        if waiting_inn:
+            await clear_user_state(ctx.user_id)
+        return await build_inn_reply(ctx.user_id, ctx.text)
+    return await build_calc_reply(ctx.user_id, ctx.text, ctx.tax)
+
+
+def _has_attachments(payload: dict) -> bool:
+    body = (payload.get("message") or {}).get("body")
+    return isinstance(body, dict) and isinstance(body.get("attachments"), list) and bool(body["attachments"])
+
+
+async def _on_message_created(payload: dict, max_client: MaxClient) -> None:
+    chat_id, user_id = extract_chat_id(payload), extract_user_id(payload)
+    if chat_id is None or user_id is None:
+        return
+    tax = (await get_or_create_user(user_id))["tax_mode"]
+    _, raw_text = extract_msg_body(payload)
+    ctx = MessageCtx(chat_id, user_id, tax, raw_text, payload, max_client)
+    lower = raw_text.lower()
+    for prefix, command in _COMMANDS:
+        if lower.startswith(prefix):
+            await command(ctx)
+            return
+    await _on_free_message(ctx)
+
+
 async def handle_update(payload: dict, max_client: MaxClient) -> None:
     update_type = payload.get("update_type")
     if update_type in ("bot_started", "message_removed", "dialog_cleared"):
-        cid, uid = extract_chat_id(payload), extract_user_id(payload)
-        if uid is not None:
-            await clear_user_state(uid)
-            reply = await handle_driver_start(uid, extract_start_payload(payload))
-            tax = (await get_or_create_user(uid))["tax_mode"]
-            await send_fresh_menu(cid, uid, reply or screen_text("home", tax), [] if reply else main_menu_keyboard(), max_client, direct_uid=uid)
+        await _on_bot_started(payload, max_client)
     elif update_type == "message_callback":
         await _handle_callback(payload, max_client)
     elif update_type == "message_created":
-        cid, uid = extract_chat_id(payload), extract_user_id(payload)
-        if cid is None or uid is None:
-            return
-        tax = (await get_or_create_user(uid))["tax_mode"]
-        _, raw_text = extract_msg_body(payload)
-        lower = raw_text.lower()
-        if lower.startswith("/start"):
-            await clear_user_state(uid)
-            reply = await handle_driver_start(uid, extract_start_payload(payload))
-            await send_fresh_menu(cid, uid, reply or screen_text("home", tax), [] if reply else main_menu_keyboard(), max_client)
-        elif lower.startswith("/tax"):
-            await clear_user_state(uid); await send_fresh_menu(cid, uid, screen_text("tax", tax), tax_modes_keyboard(tax), max_client)
-        elif lower.startswith("/inn"):
-            await set_user_state(uid, "wait_inn")
-            await send_fresh_menu(cid, uid, screen_text("inn", tax), back_to_home_keyboard(), max_client)
-        elif lower.startswith("/calc"):
-            await clear_user_state(uid); await send_fresh_menu(cid, uid, screen_text("calc", tax), back_to_home_keyboard(), max_client)
-        elif lower.startswith("/help"):
-            await clear_user_state(uid); await send_fresh_menu(cid, uid, help_text(), help_menu_keyboard(), max_client)
-        elif lower.startswith("/admin"):
-            if uid != settings.ADMIN_USER_ID:
-                return
-            await clear_user_state(uid)
-            free_beta = await is_free_beta_mode()
-            await send_fresh_menu(cid, uid, admin_panel_text(free_beta), admin_keyboard(free_beta), max_client)
-        elif (st := await get_user_state(uid) or {}).get("state") == "wait_ttn_photo" and st.get("order_id"):
-            reply, kb = await handle_driver_photos(uid, st["order_id"], extract_image_urls(payload), max_client)
-            await send_fresh_menu(cid, uid, reply, kb, max_client)
-        elif st.get("state") == "wait_broadcast" and uid == settings.ADMIN_USER_ID and raw_text:
-            await clear_user_state(uid)
-            free_beta = await is_free_beta_mode()
-            await send_fresh_menu(cid, uid, await run_broadcast(raw_text, max_client), admin_keyboard(free_beta), max_client)
-        elif extract_image_urls(payload):
-            await send_fresh_menu(cid, uid, "📷 Фото принимаю только в разделе **«📄 ТТН»** — по ссылке для водителя.\n\nЕсли это скриншот заявки или ИНН, пришли текст — я сразу помогу.", keep_result_menu_keyboard(), max_client)
-        elif raw_text:
-            if st.get("state") == "wait_inn" and is_order_text(raw_text):
-                await clear_user_state(uid)
-                reply_text, kb = await build_calc_reply(uid, raw_text, tax)
-            elif st.get("state") == "wait_inn" or is_inn_text(raw_text):
-                if st.get("state") == "wait_inn":
-                    await clear_user_state(uid)
-                reply_text, kb = await build_inn_reply(uid, raw_text)
-            else:
-                reply_text, kb = await build_calc_reply(uid, raw_text, tax)
-            await send_fresh_menu(cid, uid, reply_text, kb, max_client)
-        elif isinstance((body := (payload.get("message") or {}).get("body")), dict) and isinstance(body.get("attachments"), list) and body["attachments"]:
-            await send_fresh_menu(cid, uid, "🎙 Голосовые, файлы и стикеры пока не читаю.\nПришли маршрут, ставку или ИНН текстом — я помогу.", keep_result_menu_keyboard(), max_client)
+        await _on_message_created(payload, max_client)

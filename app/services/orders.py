@@ -1,6 +1,10 @@
 from decimal import Decimal
+
 from db import get_db_pool
+
 from services.parser import ParsedOrder
+
+
 async def set_user_state(user_id: int, state: str, order_id: int | None = None) -> None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
@@ -17,6 +21,8 @@ async def set_user_state(user_id: int, state: str, order_id: int | None = None) 
             state,
             order_id,
         )
+
+
 async def get_user_state(user_id: int) -> dict | None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
@@ -25,8 +31,12 @@ async def get_user_state(user_id: int) -> dict | None:
             user_id,
         )
         return dict(row) if row else None
+
+
 async def clear_user_state(user_id: int) -> None:
     await set_user_state(user_id, "idle", None)
+
+
 async def save_last_mid(user_id: int, mid: str | None, text: str | None = None) -> None:
     if not mid:
         return
@@ -44,6 +54,8 @@ async def save_last_mid(user_id: int, mid: str | None, text: str | None = None) 
             mid,
             text,
         )
+
+
 async def set_pending_ttn_photo(user_id: int, path: str) -> None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
@@ -57,6 +69,8 @@ async def set_pending_ttn_photo(user_id: int, path: str) -> None:
             user_id,
             path,
         )
+
+
 async def pop_pending_ttn_photo(user_id: int) -> str | None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
@@ -71,7 +85,17 @@ async def pop_pending_ttn_photo(user_id: int) -> str | None:
                     user_id,
                 )
             return path
-async def create_order(user_id: int, raw_text: str, parsed: ParsedOrder, client_rate: Decimal | None, client_vat: bool | None, margin: Decimal | None = None, status: str = "draft") -> int:
+
+
+async def create_order(
+    user_id: int,
+    raw_text: str,
+    parsed: ParsedOrder,
+    client_rate: Decimal | None,
+    client_vat: bool | None,
+    margin: Decimal | None = None,
+    status: str = "draft",
+) -> int:
     cargo_parts = []
     if parsed.weight_t is not None:
         cargo_parts.append(f"{parsed.weight_t:g} т")
@@ -109,6 +133,8 @@ async def create_order(user_id: int, raw_text: str, parsed: ParsedOrder, client_
             status,
         )
         return int(order_id)
+
+
 async def get_order(order_id: int, user_id: int) -> dict | None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
@@ -118,7 +144,11 @@ async def get_order(order_id: int, user_id: int) -> dict | None:
             user_id,
         )
         return dict(row) if row else None
-async def complete_order_carrier(order_id: int, carrier_rate: Decimal, carrier_vat: bool | None, margin: Decimal) -> None:
+
+
+async def complete_order_carrier(
+    order_id: int, carrier_rate: Decimal, carrier_vat: bool | None, margin: Decimal
+) -> None:
     pool = get_db_pool()
     async with pool.acquire() as conn:
         await conn.execute(
