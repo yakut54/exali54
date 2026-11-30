@@ -18,6 +18,7 @@ CITY_ALIASES = {
     "питер": "Санкт-Петербург",
     "збк": "Забайкальск",
     "забойкальск": "Забайкальск",
+    "высокую гору": "Высокая Гора",
     "нск": "Новосибирск",
     "новосиб": "Новосибирск",
     "екб": "Екатеринбург",
@@ -98,22 +99,34 @@ _CITY_RE = re.compile(
 )
 
 
+_REGION_RE = re.compile(r"\(([^)]*(?:область|край|республика|автономн\w*)[^)]*)\)", re.I)
+
+
+def _region_route(text: str) -> tuple[str, str] | None:
+    cities: list[str] = []
+    for match in _REGION_RE.finditer(text):
+        words = re.findall(r"[А-ЯЁа-яё-]+", text[: match.start()])[-4:]
+        for size in range(len(words), 0, -1):
+            candidate = " ".join(words[-size:])
+            city = _CITY_CANONICAL.get(_norm(candidate))
+            if city:
+                cities.append(city)
+                break
+    return (cities[0], cities[1]) if len(cities) == 2 else None
+
+
 def extract_explicit_route(text: str) -> tuple[str, str] | None:
     value = text.lower().replace("ё", "е")
     matches = list(_CITY_RE.finditer(value))
-    if len(matches) != 2:
-        return None
-    first, second = matches
-    separator = value[first.end() : second.start()]
-    if not re.fullmatch(r"\s*(?:-|—|–|→)\s*", separator):
-        return None
-    return (
-        _CITY_CANONICAL[_norm(first.group(0))],
-        _CITY_CANONICAL[_norm(second.group(0))],
-    )
-
-
-_REGION_RE = re.compile(r"\(([^)]*(?:область|край|республика|автономн\w*)[^)]*)\)", re.I)
+    if len(matches) == 2:
+        first, second = matches
+        separator = value[first.end() : second.start()]
+        if re.fullmatch(r"\s*(?:-|—|–|→)\s*", separator):
+            return (
+                _CITY_CANONICAL[_norm(first.group(0))],
+                _CITY_CANONICAL[_norm(second.group(0))],
+            )
+    return _region_route(text)
 
 
 def extract_route_regions(text: str) -> tuple[str | None, str | None]:
