@@ -25,6 +25,17 @@ services:
       db:
         condition: service_healthy
 
+  worker:
+    build: ./app
+    command: ["python", "worker.py"]
+    restart: always
+    env_file: .env
+    environment:
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+    depends_on:
+      db:
+        condition: service_healthy
+
   caddy:
     image: caddy:2-alpine
     restart: always

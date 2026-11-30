@@ -48,7 +48,7 @@ def format_channel_request(
     additional_metrics: tuple[ChannelRequestMetrics, ...] = (),
 ) -> str:
     if parsed.type == "transport":
-        lines = ["**🚗 ТРАНСПОРТ**"]
+        lines = ["**🚗 ТРАНСПОРТ**", ""]
         if parsed.from_city:
             lines.append(f"📍 Находится: {_safe(parsed.from_city)}")
         if parsed.to_city:
@@ -80,7 +80,7 @@ def format_channel_request(
         if parsed.payment_terms:
             lines.append(f"💳 Оплата: {_safe(parsed.payment_terms)}")
     else:
-        lines = ["**🚚 ГРУЗ**"]
+        lines = ["**🚚 ГРУЗ**", ""]
         if parsed.from_city and parsed.to_city:
             route = f"{_safe(parsed.from_city)} → {_safe(parsed.to_city)}"
             if metrics.distance_km:

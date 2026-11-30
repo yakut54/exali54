@@ -12,7 +12,7 @@ def _safe(value: str, limit: int = 500) -> str:
 
 def _item_lines(item: ChannelRequestItem, metrics: ChannelRequestMetrics, index: int) -> list[str]:
     title = "Доп. рейс" if item.type == "cargo" else "Доп. машина"
-    lines = [f"**➕ {title} {index}**"]
+    lines = [f"**➕ {title} {index}**", ""]
     if item.type == "transport":
         if item.from_city:
             lines.append(f"📍 Находится: {_safe(item.from_city)}")

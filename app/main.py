@@ -5,12 +5,11 @@ import json
 import logging
 from contextlib import asynccontextmanager, suppress
 
-from bot.handlers import handle_update
 from bot.transport.client import WEBHOOK_URL, MaxClient
 from config import settings
-from db import claim_update, close_db_pool, init_db_pool
+from db import close_db_pool, enqueue_update, init_db_pool
 from services.channel.admins import refresh_channel_admins
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 logging.basicConfig(
@@ -20,13 +19,6 @@ logging.basicConfig(
 logger = logging.getLogger("max-bot")
 
 max_client = MaxClient()
-
-
-async def _process_update(payload: dict) -> None:
-    try:
-        await handle_update(payload, max_client)
-    except Exception:
-        logger.exception("Failed to handle update: %s", payload)
 
 
 def _update_key(payload: dict) -> str:
@@ -104,7 +96,7 @@ async def healthcheck():
 
 
 @app.post("/webhook")
-async def webhook(request: Request, background_tasks: BackgroundTasks):
+async def webhook(request: Request):
     """Receive MAX updates. MAX expects HTTP 200 within 30 seconds."""
     if settings.MAX_WEBHOOK_SECRET:
         provided = request.headers.get("X-Max-Bot-Api-Secret", "")
@@ -124,12 +116,10 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=400, detail="invalid payload")
 
     update_key = _update_key(payload)
-    if not await claim_update(update_key):
+    if not await enqueue_update(update_key, payload):
         logger.info("Duplicate webhook ignored: %s", update_key)
         return {"ok": True, "duplicate": True}
-    logger.info("Webhook received: %s", update_key)
-    # Reply to MAX immediately; message processing happens after the response.
-    background_tasks.add_task(_process_update, payload)
+    logger.info("Webhook enqueued: %s", update_key)
     return {"ok": True}
 
 
