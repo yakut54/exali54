@@ -5,6 +5,7 @@ import mimetypes
 import httpx
 
 from bot.transport.documents import download_file as download_document
+from bot.transport.errors import MaxApiError
 from config import settings
 
 logger = logging.getLogger("max-bot.client")
@@ -79,8 +80,35 @@ class MaxClient:
             params=params,
             json=self._build_body(text, buttons, attachments),
         )
-        response.raise_for_status()
-        return response.json()
+        if response.is_error:
+            try:
+                error_data = response.json()
+            except ValueError:
+                error_data = {}
+            code = error_data.get("code") if isinstance(error_data, dict) else None
+            try:
+                retry_after = int(response.headers.get("Retry-After", ""))
+            except ValueError:
+                retry_after = None
+            raise MaxApiError(
+                f"MAX POST /messages failed ({response.status_code})",
+                status_code=response.status_code,
+                code=code if isinstance(code, str) else None,
+                retryable=response.status_code == 429 or code == "attachment.not.ready",
+                ambiguous=response.status_code in (408, 409) or response.status_code >= 500,
+                retry_after=retry_after,
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise MaxApiError(
+                "MAX returned invalid JSON",
+                status_code=response.status_code,
+                ambiguous=True,
+            ) from exc
+        if isinstance(data, dict) and data.get("success") is False:
+            raise MaxApiError("MAX rejected message publication", status_code=response.status_code, ambiguous=True)
+        return data
 
     async def edit_message(self, message_id: str, text: str, buttons: list[list[dict]] | None = None) -> dict:
         response = await self._client.put(

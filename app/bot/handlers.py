@@ -28,15 +28,17 @@ from bot.ui.keyboards import (
     keep_result_menu_keyboard,
     main_menu_keyboard,
 )
+from config import settings
 from services.admin import (
     StaleStateError,
     admin_callback,
     admin_panel_text,
     channel_admin_panel_text,
-    publish_admin_channel_post,
+    queue_admin_channel_post,
 )
 from services.channel.admins import can_publish_channel_posts, is_bot_admin, is_channel_admin
-from services.channel.publisher import ChannelConfigurationError, publish_channel_request
+from services.channel.outbox_enqueue import enqueue_channel_request_publication
+from services.channel.publisher import ChannelConfigurationError, channel_request_keyboard_for
 from services.channel.request_flow import (
     PreparedChannelRequest,
     is_full_request_text,
@@ -47,13 +49,9 @@ from services.channel.request_flow import (
     request_type_from_text,
 )
 from services.channel.store import (
-    claim_channel_request_for_publish,
-    complete_channel_publication,
     create_channel_request,
     delete_ready_channel_request,
-    fail_channel_publication,
     get_channel_request,
-    record_channel_post,
 )
 from services.channel.validation import normalize_phone
 from services.states import clear_user_state, get_user_state, set_user_state
@@ -188,40 +186,45 @@ async def _publish_channel_request_callback(ctx: CallbackCtx, request_id: int) -
             reply += f"\n{request['url']}"
         await ctx.fresh(reply, keep_result_menu_keyboard())
         return
-    if request["status"] == "publishing":
-        await ctx.fresh("⏳ Заявка уже публикуется.", keep_result_menu_keyboard())
-        return
-
-    claimed = await claim_channel_request_for_publish(request_id, ctx.user_id)
-    if not claimed:
-        await ctx.fresh("⚠️ Не удалось начать публикацию. Попробуйте снова.", back_to_home_keyboard())
-        return
-    try:
-        published = await publish_channel_request(ctx.client, request["formatted_text"])
-    except Exception:
-        await fail_channel_publication(request_id)
-        logger.exception("Failed to publish channel request %s", request_id)
-        await ctx.fresh("⚠️ Не удалось опубликовать заявку. Проверь логи сервера.", back_to_home_keyboard())
+    if not settings.channel_configured or settings.MAX_CHANNEL_ID is None:
+        await ctx.fresh("⚠️ Проверь MAX_CHANNEL_ID и MAX_BOT_USERNAME.", back_to_home_keyboard())
         return
 
     try:
-        await complete_channel_publication(request_id, published.mid, published.url)
-        await record_channel_post(
-            kind=request["type"],
-            request_id=request_id,
-            admin_user_id=None,
-            mid=published.mid,
-            url=published.url,
+        buttons = channel_request_keyboard_for(ctx.client)
+        queued = await enqueue_channel_request_publication(
+            request_id,
+            ctx.user_id,
+            channel_chat_id=settings.MAX_CHANNEL_ID,
             text=request["formatted_text"],
+            buttons=buttons,
         )
+    except ChannelConfigurationError:
+        logger.exception("Channel publication is not configured")
+        await ctx.fresh("⚠️ Проверь MAX_CHANNEL_ID и MAX_BOT_USERNAME.", back_to_home_keyboard())
+        return
     except Exception:
-        logger.exception("Channel request %s was published but not saved", request_id)
+        logger.exception("Failed to queue channel request %s", request_id)
+        await ctx.fresh("⚠️ Не удалось поставить заявку в очередь. Попробуй снова.", back_to_home_keyboard())
+        return
 
     await clear_user_state(ctx.user_id)
-    reply = "✅ Заявка опубликована в канале."
-    if published.url:
-        reply += f"\n{published.url}"
-    await ctx.fresh(reply, keep_result_menu_keyboard())
+    if queued is None:
+        await ctx.fresh("⚠️ Эту заявку уже нельзя опубликовать.", back_to_home_keyboard())
+    elif queued.status in ("pending", "sending"):
+        await ctx.fresh("⏳ Заявка поставлена в очередь на публикацию.", keep_result_menu_keyboard())
+    elif queued.status in ("sent", "published"):
+        reply = "✅ Эта заявка уже опубликована."
+        if queued.url:
+            reply += f"\n{queued.url}"
+        await ctx.fresh(reply, keep_result_menu_keyboard())
+    elif queued.status == "uncertain":
+        await ctx.fresh(
+            "⚠️ Результат предыдущей публикации неопределён. Повторно не отправляй — админ проверит канал.",
+            keep_result_menu_keyboard(),
+        )
+    else:
+        await ctx.fresh("⚠️ Публикация не удалась. Отправь заявку заново.", back_to_home_keyboard())
 
 
 async def _rewrite_channel_request_callback(ctx: CallbackCtx, request_id: int) -> None:
@@ -371,9 +374,14 @@ async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
     if not ctx.text.strip() and not image_urls:
         await ctx.fresh("⚠️ Не удалось прочитать изображение. Пришли фото ещё раз.", back_to_home_keyboard())
         return
+    mid, _ = extract_msg_body(ctx.payload)
+    if not mid:
+        await ctx.fresh("⚠️ Не удалось определить сообщение. Отправь пост ещё раз.", back_to_home_keyboard())
+        return
     try:
-        _, url = await publish_admin_channel_post(
+        queued = await queue_admin_channel_post(
             ctx.user_id,
+            f"admin-message:{ctx.chat_id}:{mid}",
             ctx.text,
             image_urls,
             ctx.client,
@@ -386,12 +394,20 @@ async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
         await ctx.fresh("⚠️ Проверь MAX_CHANNEL_ID и MAX_BOT_USERNAME.", back_to_home_keyboard())
         return
     except Exception:
-        logger.exception("Failed to publish admin channel post")
-        await ctx.fresh("⚠️ Не удалось опубликовать пост. Проверь логи сервера.", back_to_home_keyboard())
+        logger.exception("Failed to queue admin channel post")
+        await ctx.fresh("⚠️ Не удалось поставить пост в очередь. Проверь логи сервера.", back_to_home_keyboard())
         return
-    reply = "✅ Пост опубликован в канале."
-    if url:
-        reply += f"\n{url}"
+
+    if queued.status in ("pending", "sending"):
+        reply = "⏳ Пост поставлен в очередь на публикацию."
+    elif queued.status in ("sent", "published"):
+        reply = "✅ Пост уже опубликован в канале."
+        if queued.url:
+            reply += f"\n{queued.url}"
+    elif queued.status == "uncertain":
+        reply = "⚠️ Результат публикации неопределён. Повторно не отправляй — админ проверит канал."
+    else:
+        reply = "⚠️ Публикация не удалась. Проверь логи сервера."
     await ctx.fresh(reply, keep_result_menu_keyboard())
 
 

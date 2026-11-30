@@ -1,5 +1,4 @@
 import io
-import json
 import logging
 
 from PIL import Image
@@ -7,9 +6,15 @@ from PIL import Image
 from bot.transport.client import MaxClient
 from bot.ui.keyboards import admin_keyboard, back_to_home_keyboard
 from config import settings
-from db import get_db_pool
-from services.channel.publisher import publish_admin_post
-from services.states import clear_user_state, get_user_state, set_user_state
+from services.channel.outbox_enqueue import enqueue_admin_publication
+from services.channel.outbox_store import (
+    OutboxStateError,
+    QueuedPublication,
+    get_publication_by_key,
+    publication_result,
+)
+from services.channel.publisher import ChannelConfigurationError, channel_request_keyboard_for
+from services.states import set_user_state
 
 logger = logging.getLogger("max-bot.admin")
 
@@ -44,47 +49,41 @@ def _image_filename(image_bytes: bytes, index: int) -> str:
     return f"channel_{index}.{extension}"
 
 
-async def publish_admin_channel_post(
+async def queue_admin_channel_post(
     user_id: int,
+    idempotency_key: str,
     text: str,
     image_urls: list[str],
     max_client: MaxClient,
     expected_revision: int | None = None,
-) -> tuple[str, str | None]:
+) -> QueuedPublication:
+    if not settings.channel_configured or settings.MAX_CHANNEL_ID is None:
+        raise ChannelConfigurationError("MAX_CHANNEL_ID is not configured")
+    existing = await get_publication_by_key(idempotency_key)
+    if existing:
+        result = publication_result(existing)
+        assert result is not None
+        return result
+
+    buttons = channel_request_keyboard_for(max_client)
     attachments: list[dict] = []
     for index, url in enumerate(image_urls, start=1):
         image_bytes = await max_client.download_file(url)
         payload = await max_client.upload_image(image_bytes, _image_filename(image_bytes, index))
         attachments.append({"type": "image", "payload": payload})
 
-    if expected_revision is not None:
-        state = await get_user_state(user_id)
-        if state is None or state.get("revision") != expected_revision:
-            raise StaleStateError
-    published = await publish_admin_post(max_client, text, attachments=attachments)
     try:
-        async with get_db_pool().acquire() as conn:
-            await conn.execute(
-                """
-                INSERT INTO channel_posts (
-                    kind, request_id, admin_user_id, channel_chat_id,
-                    channel_mid, url, text, attachments
-                )
-                VALUES ($1, NULL, $2, $3, $4, $5, $6, $7::jsonb)
-                """,
-                "admin",
-                user_id,
-                settings.MAX_CHANNEL_ID,
-                published.mid,
-                published.url,
-                text.strip(),
-                json.dumps(attachments, ensure_ascii=False),
-            )
-    except Exception:
-        logger.exception("Admin post %s was published but not saved", published.mid)
-
-    await clear_user_state(user_id)
-    return published.mid, published.url
+        return await enqueue_admin_publication(
+            idempotency_key=idempotency_key,
+            admin_user_id=user_id,
+            channel_chat_id=settings.MAX_CHANNEL_ID,
+            text=text,
+            attachments=attachments,
+            buttons=buttons,
+            expected_revision=expected_revision,
+        )
+    except OutboxStateError as exc:
+        raise StaleStateError from exc
 
 
 async def admin_callback(user_id: int, data: str) -> tuple[str, list[list[dict]]]:

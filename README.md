@@ -235,13 +235,36 @@ uvicorn main:app --reload
 
 ---
 
+## Публикации и outbox
+
+Все посты в канал проходят через `channel_publication_outbox`. Статусы:
+
+- `pending` — ждёт отправки;
+- `sending` — отправка выполняется, lease 120 секунд;
+- `sent` — MAX вернул `mid`, аудит и статус заявки сохранены;
+- `uncertain` — MAX мог принять пост, автоматическая повторная отправка запрещена;
+- `failed` — публикация точно не состоялась.
+
+Проверка и ручное разрешение:
+
+```bash
+docker compose run --rm --no-deps bot python outbox_cli.py list --status uncertain
+docker compose run --rm --no-deps bot python outbox_cli.py retry <outbox_id>
+docker compose run --rm --no-deps bot python outbox_cli.py resolve-sent <outbox_id> <mid> --url <url>
+docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbox_id>
+```
+
+`uncertain` нельзя автоматически переводить в `pending`: сначала оператор проверяет канал.
+
+---
+
 ## Принципы и ограничения
 
 - **152-ФЗ**: фото паспортов, ВУ и СТС не отправляются в зарубежные LLM — распознавание документов водителей вырезано до подключения российского OCR.
 - **Никаких ярлыков**: в карточках контрагентов только факты из реестра и дата проверки, без формулировок вроде «ненадёжный» или «однодневка».
 - **Деньги — только `Decimal`** и `NUMERIC(12,2)`, никаких `float`.
 - **LLM не считает**: DeepSeek отдаёт JSON, арифметика — в Python.
-- **Один процесс**: без Redis/Celery; фоновые задачи — `BackgroundTasks`, состояния — в БД.
+- **Один процесс**: без Redis/Celery; durable inbox и publication outbox обрабатываются worker-ом, состояния — в БД.
 
 ## Планы
 

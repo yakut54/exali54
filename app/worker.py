@@ -13,6 +13,8 @@ from db import (
     init_db_pool,
     recover_stuck_updates,
 )
+from services.channel.outbox import process_next_publication
+from services.channel.outbox_store import recover_expired_publications
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,30 +23,54 @@ logging.basicConfig(
 logger = logging.getLogger("max-bot.worker")
 
 
+async def _run_inbox_loop(client: MaxClient) -> None:
+    while True:
+        update = await claim_next_update()
+        if update is None:
+            await asyncio.sleep(0.5)
+            continue
+        try:
+            payload = update["payload"]
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            await handle_update(payload, client)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Failed to process inbox update %s", update["update_key"])
+            await fail_update(update["id"], str(exc))
+        else:
+            await complete_update(update["id"])
+            logger.info("Processed inbox update %s", update["update_key"])
+
+
+async def _run_outbox_loop(client: MaxClient) -> None:
+    loop = asyncio.get_running_loop()
+    last_recovery = 0.0
+    while True:
+        if loop.time() - last_recovery >= 30:
+            await recover_expired_publications()
+            last_recovery = loop.time()
+        try:
+            processed = await process_next_publication(client)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Publication outbox iteration failed")
+            processed = False
+        if not processed:
+            await asyncio.sleep(0.5)
+
+
 async def run_worker() -> None:
     await init_db_pool()
     await recover_stuck_updates()
+    await recover_expired_publications()
     client = MaxClient()
     logger.info("Inbox worker started")
+    logger.info("Publication outbox worker started")
     try:
-        while True:
-            update = await claim_next_update()
-            if update is None:
-                await asyncio.sleep(0.5)
-                continue
-            try:
-                payload = update["payload"]
-                if isinstance(payload, str):
-                    payload = json.loads(payload)
-                await handle_update(payload, client)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.exception("Failed to process inbox update %s", update["update_key"])
-                await fail_update(update["id"], str(exc))
-            else:
-                await complete_update(update["id"])
-                logger.info("Processed inbox update %s", update["update_key"])
+        await asyncio.gather(_run_inbox_loop(client), _run_outbox_loop(client))
     finally:
         await client.aclose()
         await close_db_pool()
