@@ -1,141 +1,89 @@
-# 🚚 «Ехали!» — бот-ассистент логиста в MAX
+# 🚚 «Ехали!» — MAX-бот для канала грузов и транспорта
 
-Бот для грузоперевозок, который закрывает три ежедневные боли логиста: **посчитать маржу и стоп-цену**, **пробить контрагента по ИНН** и **собрать фото ТТН в один PDF**. Работает прямо в мессенджере MAX — без веб-админок, регистраций и мини-приложений.
+Бот принимает заявки груза и транспорта из личных диалогов, разбирает свободный текст через DeepSeek, показывает preview и публикует оформленный пост в канал MAX.
 
-> Принцип проекта: нейросеть только разбирает сленг в JSON, **все деньги считаются на `Decimal` в Python**, а факты о контрагентах берутся из реестров без оценочных формулировок.
+Основной цикл:
+
+```text
+Пост в канале
+  → кнопка «Опубликовать заявку»
+  → личный диалог с ботом
+  → AI-разбор и preview
+  → подтверждение
+  → durable outbox
+  → публикация в канал
+```
+
+Продукт работает в режиме **channel-first**. Калькулятор маржи, проверка ИНН, сбор ТТН, налоговые режимы и подписки удалены из активного продукта.
 
 ---
 
 ## Возможности
 
-### 🧮 Стоп-цена и маржа
-Логист присылает рейс одной строкой — как пишут в чате:
+- Заявки груза и транспорта свободным текстом.
+- Несколько позиций в одном объявлении.
+- Для каждой позиции: расстояние, ставка, общая стоимость и ₽/км.
+- Догруз, тип кузова, погрузка/выгрузка, документы, оплата, габариты.
+- Нормализация городов и сокращений, включая `Н.Бестях → Нижний Бестях`.
+- Защита от подмены явно указанного города другим: маршрут сверяется с исходным текстом.
+- Маскирование телефона перед отправкой в DeepSeek.
+- Preview с кнопками «Опубликовать в канал» и «Написать заново».
+- Админские посты: текст, фото и текст с фото.
+- Durable inbox и revision FSM: старые callback-кнопки не меняют новый сценарий.
+- Durable publication outbox: повторный клик и replay не создают дубль поста.
+- Безопасная загрузка медиа, лимиты body/text/media и redaction логов.
 
-```
-нск омск 20т 140 с ндс / 100 ип подача 40
-```
+---
 
-DeepSeek превращает текст в структуру (города, вес, ставки, НДС, подача), дальше `app/services/calculations/calculator.py` считает на `Decimal`:
+## Роли
 
-- чистую прибыль и маржу в %;
-- НДС к уплате и налог по режиму;
-- **стоп-цену** — минимальную ставку заказчика, ниже которой рейс уходит в минус;
-- эквивалент ставки перевозчика с НДС (для ОСНО);
-- справочный «Платон» для ТС от 12 т по ставке, заданной в расчётном модуле.
-
-Если в посте только ставка заказчика, бот запоминает рейс и спрашивает ставку перевозчика отдельным сообщением — расчёт завершается вторым шагом.
-
-### 🛡 Проверка ИНН
-10 или 12 цифр (можно с пробелами) — и бот:
-
-1. проверяет контрольную сумму по алгоритму ФНС (10 цифр — 1 контрольная, 12 — две);
-2. ищет организацию в ЕГРЮЛ/ЕГРИП через DaData (`findById/party`, `branch_type=MAIN`);
-3. кэширует сырой ответ в `inn_cache` на 24 часа;
-4. показывает карточку: наименование, статус, дата регистрации, руководитель, ОКВЭД, адрес — **только факты, с датой проверки**.
-
-Кнопка не нужна: если пользователь просто прислал 10/12 цифр в чат, бот сам понимает, что это ИНН.
-
-### 📄 Сбор ТТН от водителя
-1. Логист жмёт «📄 ТТН» → создаётся рейс с коротким токеном и ссылкой вида `https://max.ru/<bot>?start=ttn_xxxxxxxx`.
-2. Водитель открывает ссылку — регистрация не нужна, он сразу привязывается к рейсу.
-3. Бот принимает фото страниц (по одному или пачкой) и проверяет качество: разрешение ≥ 600 px по короткой стороне, яркость 45–245, резкость по `FIND_EDGES` (stddev ≥ 12). Брак возвращается с понятной причиной.
-4. Каждое принятое фото приводится к «офисному» скану: EXIF-поворот, автоповорот горизонтальных листов, мягкий autocontrast, усиление резкости и контраста, вписывание в A4 1654×2339 (200 DPI) на белом холсте, JPEG q82.
-5. Кнопка «✅ Готово» → `img2pdf` склеивает страницы в один PDF, бот отправляет его логисту с подписью, и только после успешной отправки рейс закрывается (`status = 'completed'`).
-
-### ⚙️ Налоговый режим
-Профиль хранится в `users.tax_mode`, переключается кнопками и сразу влияет на расчёты:
-
-| Код | Режим |
+| Роль | Возможности |
 |---|---|
-| `osno_22` | ОСНО (НДС 22%) |
-| `usn_5_nds` | УСН + НДС 5% |
-| `usn_6` | УСН 6% (перевозка) |
-| `usn_6_agent` | УСН 6% (агентский договор) |
-| `usn_15` | УСН 15% (доходы − расходы) |
+| Обычный пользователь | Создать и опубликовать свою заявку через кнопку под постом в канале |
+| Полный админ бота | Всё выше + главное меню заявок и `/admin` |
+| Админ канала | Публикация произвольных постов в канал, без полной админки |
+
+Полный админ задаётся `ADMIN_USER_ID`. Админы канала синхронизируются через MAX API и кэшируются в PostgreSQL.
 
 ---
 
 ## Архитектура
 
-Один контейнер с FastAPI принимает вебхуки MAX, вся логика — в сервисах, состояние диалога — в PostgreSQL.
-
 ```mermaid
 flowchart LR
-    L[Логист] -->|сообщения и кнопки| MAX[MAX Bot API]
-    D[Водитель] -->|deep-link start=ttn_...| MAX
-    MAX -->|POST /webhook| F[FastAPI]
-    F -->|BackgroundTasks| H[bot/handlers.py]
-    H --> CF[services/calc_flow.py]
-    H --> IF[services/inn_flow.py]
-    H --> TF[services/ttn_flow.py]
-    CF --> CALC[calculator + parser]
-    IF --> AF[antifraud → DaData]
-    TF --> TTN[ttn: Pillow + img2pdf]
-    CALC --> DB[(PostgreSQL 16)]
-    AF --> DB
-    TTN --> DB
-    TTN -->|файлы| VOL[(volume ttn_data)]
-    H -->|send_message / send_document| MAX
+    User[Пользователь] -->|сообщения и callbacks| MAX[MAX Bot API]
+    Admin[Админ] -->|посты и фото| MAX
+    MAX -->|POST /webhook| API[FastAPI]
+    API -->|быстрый ответ 200| MAX
+    API -->|INSERT| Inbox[(inbox_updates)]
+    Worker[Worker] -->|claim SKIP LOCKED| Inbox
+    Worker -->|FSM и сценарии| Handlers[handlers.py]
+    Handlers -->|AI-разбор| LLM[DeepSeek]
+    Handlers -->|preview| User
+    Handlers -->|publication intent| Outbox[(channel_publication_outbox)]
+    Worker -->|claim publication| Outbox
+    Worker -->|POST /messages| MAX
+    Worker -->|аудит и статусы| DB[(PostgreSQL 16)]
+    Handlers --> DB
 ```
 
-Вебхук отвечает MAX за миллисекунды (`{"ok": true}`), а обработка уходит в durable inbox — это требование MAX: ответ должен прийти быстрее 30 секунд.
+### Почему два контура
 
-### Стек
-
-- **Python 3.12**, FastAPI + Uvicorn
-- **PostgreSQL 16** + `asyncpg`, Alembic-миграции
-- **httpx** — MAX Bot API, DaData, DeepSeek
-- **Pillow** — обработка админских фото
-- **Caddy** — HTTPS и прокси на `bot:8000`
-- **Docker Compose** — `db`, `bot`, `worker`, `caddy`; `migrate` запускается отдельно
+- **Inbox** гарантирует, что webhook не потеряется и не будет обработан дважды.
+- **Outbox** гарантирует, что логическая публикация имеет одну durable-запись до вызова MAX.
+- `uncertain` означает «MAX мог принять пост»; автоматическая повторная отправка запрещена.
 
 ---
 
-## Быстрый старт
+## Стек
 
-### 1. Переменные окружения
-
-Скопируйте `.env.example` в `.env` и заполните:
-
-| Переменная | Обязательна | Назначение |
-|---|---|---|
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | да | доступы к БД |
-| `DATABASE_URL` | да | DSN для `asyncpg`, в compose — хост `db` |
-| `MAX_BOT_TOKEN` | да | токен бота из MAX |
-| `MAX_WEBHOOK_URL` | да | публичный адрес вебхука, напр. `https://exali54.ru/webhook` |
-| `MAX_WEBHOOK_SECRET` | да | секрет заголовка `X-Max-Bot-Api-Secret`, минимум 32 символа |
-| `SERVICE_ADMIN_TOKEN` | для status | Bearer-токен для внутреннего `/webhook/status` |
-| `MAX_API_URL` | нет | по умолчанию `https://platform-api2.max.ru` |
-| `MAX_BOT_USERNAME` | для ссылок | username бота; без него логист получает код рейса вместо ссылки |
-| `DEEPSEEK_API_KEY` | для расчётов | парсинг текста заявки в JSON |
-| `DEEPSEEK_API_URL` | нет | по умолчанию `https://api.proxyapi.ru/v1/chat/completions` |
-| `DADATA_API_KEY` | для расстояния | геокодирование городов |
-| `MEDIA_ALLOWED_HOSTS` | нет | allowlist MAX/CDN хостов для загрузки изображений |
-
-### 2. Запуск
-
-```bash
-docker compose --profile tools run --rm migrate
-docker compose up -d --build bot worker caddy
-```
-
-Compose поднимает:
-
-- `db` — PostgreSQL 16, порт `127.0.0.1:5432` (только локально);
-- `bot` — FastAPI на `:8000`;
-- `worker` — обработка durable inbox;
-- `caddy` — HTTPS для домена из `Caddyfile` и прокси на бота.
-
-Схема БД применяется только отдельной командой `alembic upgrade head`. При старте `bot` и `worker` DDL не выполняется.
-
-### 3. Проверка
-
-```bash
-curl http://localhost:8000/healthz          # liveness
-curl http://localhost:8000/readyz           # DB + webhook registration
-```
-
-Вебхук регистрируется сам при старте с экспоненциальным retry (5 → 300 с), поэтому порядок запуска БД и бота не критичен.
+- Python 3.12, FastAPI, Uvicorn.
+- PostgreSQL 16, `asyncpg`, Alembic.
+- `httpx` — MAX API, DeepSeek, DaData, OSRM.
+- Pillow — проверка и нормализация админских изображений.
+- Caddy — HTTPS, body limit и маршрутизация.
+- Docker Compose — `db`, `bot`, `worker`, `caddy`; `migrate` запускается отдельно.
+- Ruff, mypy и GitHub Actions CI.
 
 ---
 
@@ -143,60 +91,214 @@ curl http://localhost:8000/readyz           # DB + webhook registration
 
 ```text
 exali54/
-├─ docker-compose.yml      # db + bot + worker + caddy, отдельный migrate
-├─ Caddyfile               # HTTPS на домен, RSA-сертификат
-├─ .env.example            # шаблон секретов
-└─ app/
-   ├─ main.py              # FastAPI, lifespan, /webhook, /healthz, /readyz
-   ├─ config.py            # настройки из .env (pydantic-settings)
-   ├─ db.py                # пул asyncpg и операции inbox
-   ├─ alembic.ini          # конфигурация миграций
-   ├─ migrations/          # версионируемая схема PostgreSQL
-   ├─ Dockerfile           # python:3.12-slim + сертификаты Минцифры
-   ├─ requirements.txt
-   ├─ prompts/
-   │  └─ order_parser.txt  # системный промпт парсера заявок
-   ├─ bot/
-   │  ├─ client.py         # MAX API: сообщения, файлы, вебхук, /me
-   │  ├─ handlers.py       # маршрутизация апдейтов и кнопок
-   │  ├─ updates.py        # разбор payload, отправка/редактирование экранов
-   │  ├─ keyboards.py      # клавиатуры MAX
-   │  └─ screens.py        # тексты экранов и карточек
-   └─ services/
-      ├─ users.py          # профиль логиста, налоговый режим
-      ├─ parser.py         # текст → ParsedOrder через DeepSeek
-       ├─ calculations/     # налогово-финансовый движок и расчётный flow
-      ├─ calc_flow.py      # сценарий «Стоп-цена»
-      ├─ antifraud.py      # контрольная сумма ИНН + DaData + кэш
-      ├─ inn_flow.py       # сценарий «Проверка ИНН»
-      ├─ ttn.py            # рейсы, качество фото, A4-скан, PDF
-      ├─ ttn_flow.py       # сценарий «Сбор ТТН»
-      └─ orders.py         # заявки и FSM-состояния
+├── docker-compose.yml
+├── Caddyfile
+├── README.md
+├── PLAN.md
+├── .env.example
+├── .github/workflows/ci.yml
+└── app/
+    ├── main.py
+    ├── worker.py
+    ├── worker_health.py
+    ├── outbox_cli.py
+    ├── config.py
+    ├── db.py
+    ├── logging_safe.py
+    ├── webhook_security.py
+    ├── alembic.ini
+    ├── migrations/
+    │   └── versions/
+    ├── prompts/channel_request_parser.txt
+    ├── data/ru_cities.json
+    ├── bot/
+    │   ├── handlers.py
+    │   ├── parsing/updates.py
+    │   ├── transport/
+    │   │   ├── client.py
+    │   │   ├── documents.py
+    │   │   └── errors.py
+    │   └── ui/keyboards.py
+    ├── services/
+    │   ├── admin.py
+    │   ├── media.py
+    │   ├── distance.py
+    │   ├── cities_dict.py
+    │   ├── states.py
+    │   ├── users.py
+    │   ├── rate_limit.py
+    │   └── channel/
+    │       ├── request_parser.py
+    │       ├── request_flow.py
+    │       ├── item_parser.py
+    │       ├── segmentation.py
+    │       ├── validation.py
+    │       ├── numbers.py
+    │       ├── metrics.py
+    │       ├── formatter.py
+    │       ├── publisher.py
+    │       ├── store.py
+    │       ├── admins.py
+    │       ├── outbox.py
+    │       ├── outbox_enqueue.py
+    │       ├── outbox_store.py
+    │       ├── outbox_transitions.py
+    │       ├── outbox_completion.py
+    │       └── outbox_notifications.py
+    └── tests/test_webhook.py
 ```
 
 ---
 
-## Команды и кнопки
+## Быстрый старт
 
-| Ввод | Что происходит |
+### 1. Подготовка `.env`
+
+```bash
+cp .env.example .env
+```
+
+Заполни обязательные значения:
+
+- `POSTGRES_PASSWORD`;
+- `DATABASE_URL`;
+- `MAX_BOT_TOKEN`;
+- `MAX_WEBHOOK_URL`;
+- `MAX_WEBHOOK_SECRET` длиной не менее 32 символов.
+
+Секрет можно сгенерировать так:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+### 2. Миграции и запуск
+
+```bash
+docker compose --profile tools run --rm --build migrate
+docker compose up -d --build
+```
+
+`bot` и `worker` не выполняют DDL при старте. Схема применяется только Alembic.
+
+### 3. Обновление сервера
+
+```bash
+cd ~/exali54 && git pull && docker compose --profile tools run --rm --build migrate && docker compose up -d --build && docker compose ps && docker compose run --rm --no-deps bot alembic current
+```
+
+Текущая head-ревизия: `0004_security_limits`.
+
+---
+
+## Конфигурация
+
+| Переменная | Обязательна | Назначение |
+|---|---|---|
+| `POSTGRES_USER` | да | пользователь PostgreSQL |
+| `POSTGRES_PASSWORD` | да | пароль PostgreSQL |
+| `POSTGRES_DB` | да | имя БД |
+| `DATABASE_URL` | да | DSN PostgreSQL |
+| `MAX_BOT_TOKEN` | да | токен MAX-бота |
+| `MAX_WEBHOOK_URL` | да | публичный HTTPS webhook |
+| `MAX_WEBHOOK_SECRET` | да | секрет `X-Max-Bot-Api-Secret`, минимум 32 символа |
+| `SERVICE_ADMIN_TOKEN` | нет | Bearer-токен внутреннего `/webhook/status` |
+| `MAX_API_URL` | нет | по умолчанию `https://platform-api2.max.ru` |
+| `MAX_BOT_USERNAME` | рекомендуется | username для deep links; может быть получен через `/me` |
+| `MAX_CHANNEL_ID` | для публикаций | числовой ID канала |
+| `DEEPSEEK_API_KEY` | для AI-разбора | ключ DeepSeek |
+| `DEEPSEEK_API_URL` | нет | URL Chat Completions |
+| `DADATA_API_KEY` | для расстояния | геокодирование городов |
+| `ADMIN_USER_ID` | да | полный админ бота |
+| `CHANNEL_ADMIN_CACHE_TTL` | нет | TTL кэша админов канала |
+| `MEDIA_ALLOWED_HOSTS` | нет | allowlist MAX/CDN хостов |
+
+Пустой, короткий или placeholder `MAX_WEBHOOK_SECRET` блокирует запуск `bot` и `worker`.
+
+---
+
+## Команды и сценарии
+
+| Ввод | Результат |
 |---|---|
-| `/start` | главное меню; `/start ttn_<token>` — вход водителя в рейс |
-| `/calc` | экран расчёта, ожидание строки с рейсом |
-| `/inn` | экран проверки, ожидание ИНН |
-| `/tax` | выбор налогового режима |
-| `🧮 Стоп-цена (Маржа)` | расчёт или ввод ставки перевозчика |
-| `🛡 ИНН` | проверка контрагента |
-| `📄 ТТН` | создание рейса и ссылки для водителя |
-| `✅ Готово` | склейка PDF и отправка логисту |
+| `/start` | Главное меню |
+| `new_request` | Старт сценария заявки из deep link |
+| «📝 Опубликовать заявку» | Тот же сценарий для полного админа |
+| «🛠 Админка» | Панель публикации постов |
+| «📢 Опубликовать пост в канал» | Ожидание текста или фото |
+| «✅ Опубликовать в канал» | Постановка заявки в outbox |
+| «✏️ Написать заново» | Удаление готового черновика и новый ввод |
 
-### Состояния диалога (`user_states.state`)
+### FSM
 
-| Состояние | Смысл |
+Основные состояния:
+
+- `idle`;
+- `wait_channel_request`;
+- `wait_channel_request_phone`;
+- `wait_channel_request_type`;
+- `wait_channel_request_preview`;
+- `wait_channel_admin_post`.
+
+Каждый переход увеличивает `revision`. Callback привязан к активному `mid`; устаревший экран получает «Экран устарел» и не выполняет действие.
+
+---
+
+## AI-разбор и метрики
+
+DeepSeek получает текст с уже заменёнными телефонами `[PHONE]`. В ответ приходит JSON:
+
+- тип: `cargo` или `transport`;
+- города;
+- груз или машина;
+- вес, дата, ставка, НДС;
+- кузов, погрузка/выгрузка, документы, оплата;
+- дополнительные позиции.
+
+Python затем:
+
+- нормализует города;
+- сверяет явный маршрут из двух городов с исходным текстом;
+- валидирует телефон и числовые bounds;
+- считает метрики на `Decimal`;
+- запрашивает расстояние через DaData + OSRM;
+- использует `route_cache`;
+- формирует preview.
+
+Если расстояние недоступно, заявка всё равно публикуется без км и ₽/км.
+
+---
+
+## Публикации и outbox
+
+Все посты в канал проходят через `channel_publication_outbox`.
+
+| Статус | Смысл |
 |---|---|
-| `idle` | свободный чат |
-| `wait_carrier_rate` | ждём ставку перевозчика для рейса `order_id` |
-| `wait_inn` | ждём ИНН |
-| `wait_ttn_photo` | водитель присылает фото страниц рейса `order_id` |
+| `pending` | Ждёт отправки |
+| `sending` | Идёт отправка, lease 120 секунд |
+| `sent` | MAX вернул `mid`, аудит и статус сохранены |
+| `uncertain` | MAX мог принять пост, автоматический retry запрещён |
+| `failed` | Публикация точно не состоялась |
+
+Ключи идемпотентности:
+
+- `channel-request:{request_id}`;
+- `admin-message:{chat_id}:{message_mid}`.
+
+Сообщение «поставлено в очередь» не содержит кнопок. Worker редактирует его же в итоговый результат. Если edit невозможен, отправляется fallback и старые кнопки очищаются.
+
+### Операции
+
+```bash
+docker compose run --rm --no-deps bot python outbox_cli.py list
+docker compose run --rm --no-deps bot python outbox_cli.py list --status uncertain
+docker compose run --rm --no-deps bot python outbox_cli.py retry <outbox_id>
+docker compose run --rm --no-deps bot python outbox_cli.py resolve-sent <outbox_id> <mid> --url <url>
+docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbox_id>
+```
+
+`uncertain` нельзя автоматически переводить в `pending`: оператор сначала проверяет канал.
 
 ---
 
@@ -204,85 +306,161 @@ exali54/
 
 | Таблица | Назначение |
 |---|---|
-| `users` | профиль логиста, налоговый режим |
-| `orders` | рейсы и расчёты (ставки, вес, подача, маржа, статус) |
-| `user_states` | FSM диалога + id последнего сообщения бота |
-| `inn_cache` | кэш ответов DaData на 24 часа |
-| `shipments` | рейсы ТТН: токен, логист, водитель, статус |
-| `shipment_pages` | страницы ТТН: номер, путь к JPEG |
+| `users` | Пользователи |
+| `user_states` | FSM, revision, context, активный `mid` |
+| `channel_requests` | Заявки и их бизнес-статусы |
+| `channel_posts` | Аудит успешно опубликованных постов |
+| `channel_publication_outbox` | Durable публикации |
+| `channel_admins` | Кэш админов канала |
+| `channel_admin_sync` | Состояние синхронизации админов |
+| `inbox_updates` | Durable входящие updates |
+| `route_cache` | Кэш расстояний |
+| `rate_limits` | DB-backed rate limits |
+| `alembic_version` | Текущая ревизия схемы |
 
----
+На существующем сервере старые legacy-таблицы могут физически оставаться, но активный код их не использует. Физическое удаление — только отдельной миграцией после backup.
 
-## Разработка
-
-Локальный запуск без Docker (нужны Python 3.12 и доступная PostgreSQL):
-
-```bash
-cd app
-pip install -r requirements-dev.txt
-export DATABASE_URL=postgresql://botuser:botpassword@localhost:5432/botdb
-alembic upgrade head
-uvicorn main:app --reload
-```
-
-Особенности:
-
-- **Сертификаты Минцифры** ставятся в образ (`Dockerfile`), иначе часть российских API не проходит TLS-проверку.
-- **Секрет вебхука** обязателен, проверяется через `hmac.compare_digest`; пустой или короткий секрет блокирует запуск bot/worker.
-- **Логи** — `logging` в stdout, Caddy редактирует `X-Max-Bot-Api-Secret` в логах.
-- **Проверки** — Ruff, mypy, webhook unit-тесты и миграционный smoke в CI; канальные сценарии проверяются отдельными smoke-скриптами.
-
----
-
-## Публикации и outbox
-
-Все посты в канал проходят через `channel_publication_outbox`. Статусы:
-
-- `pending` — ждёт отправки;
-- `sending` — отправка выполняется, lease 120 секунд;
-- `sent` — MAX вернул `mid`, аудит и статус заявки сохранены;
-- `uncertain` — MAX мог принять пост, автоматическая повторная отправка запрещена;
-- `failed` — публикация точно не состоялась.
-
-Проверка и ручное разрешение:
+### Миграции
 
 ```bash
-docker compose run --rm --no-deps bot python outbox_cli.py list --status uncertain
-docker compose run --rm --no-deps bot python outbox_cli.py retry <outbox_id>
-docker compose run --rm --no-deps bot python outbox_cli.py resolve-sent <outbox_id> <mid> --url <url>
-docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbox_id>
+docker compose --profile tools run --rm migrate
+docker compose run --rm --no-deps bot alembic current
+docker compose run --rm --no-deps bot alembic heads
 ```
 
-`uncertain` нельзя автоматически переводить в `pending`: сначала оператор проверяет канал. Сообщение «поставлено в очередь» не содержит кнопок; worker редактирует его же в итоговый результат. Если edit невозможен, отправляется fallback и старые кнопки очищаются.
+Перед миграцией делай backup PostgreSQL. Baseline-миграция `0001` не поддерживает downgrade, чтобы исключить случайное удаление данных.
 
 ---
 
 ## Безопасность
 
-- `MAX_BOT_TOKEN` и `MAX_WEBHOOK_SECRET` обязательны; секрет вебхука — минимум 32 символа.
-- Пустой, короткий или placeholder-секрет блокирует запуск `bot` и `worker`.
+- Обязательный webhook secret и constant-time сравнение.
+- Секреты хранятся как `SecretStr`.
 - `/docs`, `/openapi.json` и `/setup-webhook` отключены.
 - `/webhook/status` закрыт `SERVICE_ADMIN_TOKEN` и не проксируется Caddy наружу.
-- Тело webhook ограничено 128 KiB, текст — 4000 символами, вложения — 10.
-- Медиа загружается только с HTTPS-хостов из `MEDIA_ALLOWED_HOSTS`, без redirects и private/loopback IP.
-- Загрузка в MAX использует отдельный HTTP-клиент без `Authorization`.
-- Телефоны маскируются перед DeepSeek; логи и `last_error` проходят redaction.
-- Контейнеры приложения работают nonroot, read-only, без лишних capabilities.
+- Webhook body — до 128 KiB, текст — до 4000 символов, вложений — до 10.
+- Rate limits для webhook, LLM и очереди публикаций.
+- Медиа только с HTTPS-хостов из allowlist, без redirects и private/loopback IP.
+- Upload в MAX использует отдельный клиент без `Authorization`.
+- Pillow работает в thread; изображения проверяются по формату, размеру и пикселям.
+- Телефоны маскируются перед LLM.
+- Логи и `last_error` проходят redaction.
+- Контейнеры приложения nonroot, read-only, с `cap_drop: ALL` и `no-new-privileges`.
 
 ---
 
-## Принципы и ограничения
+## Эксплуатация
 
-- **152-ФЗ**: фото паспортов, ВУ и СТС не отправляются в зарубежные LLM — распознавание документов водителей вырезано до подключения российского OCR.
-- **Никаких ярлыков**: в карточках контрагентов только факты из реестра и дата проверки, без формулировок вроде «ненадёжный» или «однодневка».
-- **Деньги — только `Decimal`** и `NUMERIC(12,2)`, никаких `float`.
-- **LLM не считает**: DeepSeek отдаёт JSON, арифметика — в Python.
-- **Один процесс**: без Redis/Celery; durable inbox и publication outbox обрабатываются worker-ом, состояния — в БД.
+### Состояние
 
-## Планы
+```bash
+docker compose ps
+docker compose logs --tail=100 bot worker
+```
 
-- лимиты и подписка: бесплатный стартовый пакет + оплата через ЮKassa/СБП;
-- российский OCR для документов водителей;
-- расширение отчётности по рейсам и выгрузка в бухгалтерию.
+### Health
 
-Подробный боевой план и обоснование решений — в [PLAN.md](PLAN.md).
+```bash
+curl -fsS https://exali54.ru/healthz
+curl -fsS https://exali54.ru/readyz
+```
+
+- `/healthz` — liveness.
+- `/readyz` — БД доступна и webhook зарегистрирован.
+- Worker healthcheck проверяет свежие heartbeat обеих петель: inbox и outbox.
+
+### Закрытые маршруты
+
+```bash
+for path in docs openapi.json setup-webhook; do
+  curl -sS -o /dev/null -w "$path -> %{http_code}\n" "https://exali54.ru/$path"
+done
+```
+
+Ожидается `404`.
+
+### Webhook auth probe
+
+```bash
+SECRET=$(sed -n 's/^MAX_WEBHOOK_SECRET=//p' .env | tail -1)
+
+curl -sS -w "\nHTTP %{http_code}\n" \
+  -X POST https://exali54.ru/webhook \
+  -H "Content-Type: application/json" \
+  -H "X-Max-Bot-Api-Secret: $SECRET" \
+  --data '{"update_type":"security_probe","chat_id":1}'
+```
+
+Ожидается `200` и `{"ok":true,"ignored":true}`. С неверльным секретом — `403`.
+
+---
+
+## Разработка
+
+### Локально
+
+```bash
+cd app
+python -m venv .venv
+pip install -r requirements-dev.txt
+export DATABASE_URL=postgresql://botuser:botpassword@localhost:5432/botdb
+export MAX_BOT_TOKEN=...
+export MAX_WEBHOOK_SECRET=...
+export MAX_WEBHOOK_URL=https://example.test/webhook
+alembic upgrade head
+uvicorn main:app --reload --no-access-log
+```
+
+Worker запускается отдельно:
+
+```bash
+python worker.py
+```
+
+### CI
+
+GitHub Actions проверяет:
+
+- Ruff;
+- mypy;
+- синтаксис Python;
+- webhook unit-тесты;
+- Alembic на чистой PostgreSQL дважды;
+- сборку Docker-образа;
+- импорт `main` и `worker`.
+
+---
+
+## Проверки
+
+Unit-тесты:
+
+```bash
+docker compose exec -T bot python -m unittest discover -s tests -v
+```
+
+Внутренние smoke-сценарии разработки:
+
+- AI-разбор, форматирование и метрики;
+- FSM revision и stale callbacks;
+- JSONB и чистая схема;
+- outbox, дубли, retry и `uncertain`;
+- webhook auth, body limits и rate limits;
+- SSRF/media/upload token;
+- phone masking и redaction;
+- worker heartbeat и health.
+
+Внешние DeepSeek/DaData/MAX API в CI не вызываются.
+
+---
+
+## Известные ограничения
+
+- MAX не поддерживает idempotency key для `POST /messages`, поэтому потерянный ответ требует ручной проверки `uncertain`.
+- Сейчас worker один; горизонтальное масштабирование потребует распределённого channel rate limiter.
+- При появлении новых CDN-доменов MAX нужно обновить `MEDIA_ALLOWED_HOSTS`.
+- Старые сохранённые черновики не переписываются автоматически — их нужно отправить заново.
+- Расстояние опционально и зависит от DaData/OSRM.
+- Модерация, оплата и подписки в текущий scope не входят.
+
+Актуальный roadmap — в [PLAN.md](PLAN.md).

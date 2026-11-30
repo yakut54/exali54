@@ -1,6 +1,6 @@
-# Регрессионные проверки
+# Проверки
 
-Быстрый прогон unit-тестов в контейнере:
+## Unit-тесты
 
 ```bash
 docker compose exec -T bot python -m unittest discover -s tests -v
@@ -8,10 +8,40 @@ docker compose exec -T bot python -m unittest discover -s tests -v
 
 Сейчас unit-тесты покрывают идемпотентные ключи webhook.
 
-Канальный сценарий дополнительно проверяется внутренними smoke-проверками:
+## CI
 
-- AI-разбор, валидация, форматирование и метрики заявок;
-- FSM revision и защита от устаревших callback-кнопок;
-- JSONB codec и схема базы на чистой установке через `alembic upgrade head`.
+GitHub Actions проверяет:
 
-Автотесты калькулятора, ИНН и ТТН удалены вместе с legacy-модулями. Для внешних API DeepSeek и DaData нужны отдельные ручные проверки: unit-тесты не гарантируют их ответы.
+- Ruff;
+- mypy;
+- синтаксис Python;
+- webhook unit-тесты;
+- Alembic на чистой PostgreSQL дважды;
+- сборку Docker-образа;
+- импорт `main` и `worker`.
+
+Внешние MAX, DeepSeek и DaData в CI не вызываются.
+
+## Внутренние smoke-сценарии
+
+Во время разработки используются отдельные smoke-проверки:
+
+- AI-разбор, форматирование и метрики заявок;
+- FSM revision и защита от устаревших callbacks;
+- JSONB и чистая схема через `alembic upgrade head`;
+- outbox, дубли, retry, `uncertain` и manual resolution;
+- webhook auth, body limits и rate limits;
+- SSRF, media limits и upload token;
+- phone masking и redaction;
+- worker heartbeat и health endpoints.
+
+## Ручная приёмка
+
+1. `/start` открывает channel-first меню.
+2. Заявка груза и транспорта проходит preview → публикацию.
+3. Двойной клик не создаёт второй пост.
+4. Админские текст и фото публикуются через outbox.
+5. `Н.Бестях` отображается как `Нижний Бестях`, настоящий Нерюнгри не подменяется.
+6. `/healthz` и `/readyz` отвечают корректно.
+7. `/docs`, `/openapi.json` и `/setup-webhook` возвращают 404.
+8. Неверный webhook secret возвращает 403.
