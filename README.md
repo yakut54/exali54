@@ -78,7 +78,7 @@ flowchart LR
     H -->|send_message / send_document| MAX
 ```
 
-Вебхук отвечает MAX за миллисекунды (`{"ok": true}`), а обработка уходит в `BackgroundTasks` — это требование MAX: ответ должен прийти быстрее 30 секунд.
+Вебхук отвечает MAX за миллисекунды (`{"ok": true}`), а обработка уходит в durable inbox — это требование MAX: ответ должен прийти быстрее 30 секунд.
 
 ### Стек
 
@@ -103,14 +103,14 @@ flowchart LR
 | `DATABASE_URL` | да | DSN для `asyncpg`, в compose — хост `db` |
 | `MAX_BOT_TOKEN` | да | токен бота из MAX |
 | `MAX_WEBHOOK_URL` | да | публичный адрес вебхука, напр. `https://exali54.ru/webhook` |
-| `MAX_WEBHOOK_SECRET` | желательно | секрет заголовка `X-Max-Bot-Api-Secret` |
+| `MAX_WEBHOOK_SECRET` | да | секрет заголовка `X-Max-Bot-Api-Secret`, минимум 32 символа |
+| `SERVICE_ADMIN_TOKEN` | для status | Bearer-токен для внутреннего `/webhook/status` |
 | `MAX_API_URL` | нет | по умолчанию `https://platform-api2.max.ru` |
 | `MAX_BOT_USERNAME` | для ссылок | username бота; без него логист получает код рейса вместо ссылки |
 | `DEEPSEEK_API_KEY` | для расчётов | парсинг текста заявки в JSON |
 | `DEEPSEEK_API_URL` | нет | по умолчанию `https://api.proxyapi.ru/v1/chat/completions` |
-| `DADATA_API_KEY` | для ИНН | проверка контрагентов |
-| `DADATA_INN_URL` | нет | `.../rs/findById/party` |
-| `TTN_STORAGE_DIR` | нет | каталог страниц ТТН, по умолчанию `/data/ttn` |
+| `DADATA_API_KEY` | для расстояния | геокодирование городов |
+| `MEDIA_ALLOWED_HOSTS` | нет | allowlist MAX/CDN хостов для загрузки изображений |
 
 ### 2. Запуск
 
@@ -131,9 +131,8 @@ Compose поднимает:
 ### 3. Проверка
 
 ```bash
-curl http://localhost:8000/                 # {"status":"ok", ...}
-curl http://localhost:8000/webhook/status   # подписки MAX
-curl -X POST http://localhost:8000/setup-webhook  # пересоздать подписку
+curl http://localhost:8000/healthz          # liveness
+curl http://localhost:8000/readyz           # DB + webhook registration
 ```
 
 Вебхук регистрируется сам при старте с экспоненциальным retry (5 → 300 с), поэтому порядок запуска БД и бота не критичен.
@@ -148,7 +147,7 @@ exali54/
 ├─ Caddyfile               # HTTPS на домен, RSA-сертификат
 ├─ .env.example            # шаблон секретов
 └─ app/
-   ├─ main.py              # FastAPI, lifespan, /webhook, /setup-webhook, /webhook/status
+   ├─ main.py              # FastAPI, lifespan, /webhook, /healthz, /readyz
    ├─ config.py            # настройки из .env (pydantic-settings)
    ├─ db.py                # пул asyncpg и операции inbox
    ├─ alembic.ini          # конфигурация миграций
@@ -229,7 +228,7 @@ uvicorn main:app --reload
 Особенности:
 
 - **Сертификаты Минцифры** ставятся в образ (`Dockerfile`), иначе часть российских API не проходит TLS-проверку.
-- **Секрет вебхука** проверяется через `hmac.compare_digest`; без `MAX_WEBHOOK_SECRET` проверка отключается.
+- **Секрет вебхука** обязателен, проверяется через `hmac.compare_digest`; пустой или короткий секрет блокирует запуск bot/worker.
 - **Логи** — `logging` в stdout, Caddy редактирует `X-Max-Bot-Api-Secret` в логах.
 - **Проверки** — Ruff, mypy, webhook unit-тесты и миграционный smoke в CI; канальные сценарии проверяются отдельными smoke-скриптами.
 
@@ -255,6 +254,20 @@ docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbo
 ```
 
 `uncertain` нельзя автоматически переводить в `pending`: сначала оператор проверяет канал. Сообщение «поставлено в очередь» не содержит кнопок; worker редактирует его же в итоговый результат. Если edit невозможен, отправляется fallback и старые кнопки очищаются.
+
+---
+
+## Безопасность
+
+- `MAX_BOT_TOKEN` и `MAX_WEBHOOK_SECRET` обязательны; секрет вебхука — минимум 32 символа.
+- Пустой, короткий или placeholder-секрет блокирует запуск `bot` и `worker`.
+- `/docs`, `/openapi.json` и `/setup-webhook` отключены.
+- `/webhook/status` закрыт `SERVICE_ADMIN_TOKEN` и не проксируется Caddy наружу.
+- Тело webhook ограничено 128 KiB, текст — 4000 символами, вложения — 10.
+- Медиа загружается только с HTTPS-хостов из `MEDIA_ALLOWED_HOSTS`, без redirects и private/loopback IP.
+- Загрузка в MAX использует отдельный HTTP-клиент без `Authorization`.
+- Телефоны маскируются перед DeepSeek; логи и `last_error` проходят redaction.
+- Контейнеры приложения работают nonroot, read-only, без лишних capabilities.
 
 ---
 

@@ -5,6 +5,7 @@ import httpx
 
 from bot.transport.client import MaxClient
 from bot.transport.errors import MaxApiError
+from logging_safe import safe_error
 from services.channel.outbox_completion import complete_publication
 from services.channel.outbox_notifications import notify_publication
 from services.channel.outbox_store import claim_next_publication
@@ -25,7 +26,7 @@ _MAX_SAFE_ATTEMPTS = 5
 
 def _retry_delay(item: dict, retry_after: int | None = None) -> int:
     if retry_after is not None:
-        return max(1, retry_after)
+        return min(max(1, retry_after), 3600)
     return min(30 * item["attempts"], 300)
 
 
@@ -37,13 +38,13 @@ async def _safe_defer(
     retry_after: int | None = None,
 ) -> None:
     if item["attempts"] >= _MAX_SAFE_ATTEMPTS:
-        if await fail_publication(item["id"], lease_token, error=str(exc)):
+        if await fail_publication(item["id"], lease_token, error=safe_error(exc)):
             await notify_publication(max_client, item, "failed")
         return
     await defer_publication(
         item["id"],
         lease_token,
-        error=str(exc),
+        error=safe_error(exc),
         retry_delay_seconds=_retry_delay(item, retry_after),
     )
 
@@ -72,15 +73,15 @@ async def process_next_publication(max_client: MaxClient) -> bool:
             buttons=buttons,
         )
     except (ChannelConfigurationError, ValueError) as exc:
-        if await fail_publication(item["id"], lease_token, error=str(exc)):
+        if await fail_publication(item["id"], lease_token, error=safe_error(exc)):
             await notify_publication(max_client, item, "failed")
     except MaxApiError as exc:
         if exc.retryable:
             await _safe_defer(max_client, item, lease_token, exc, exc.retry_after)
         elif exc.ambiguous:
-            if await mark_publication_uncertain(item["id"], lease_token, error=str(exc)):
+            if await mark_publication_uncertain(item["id"], lease_token, error=safe_error(exc)):
                 await notify_publication(max_client, item, "uncertain")
-        elif await fail_publication(item["id"], lease_token, error=str(exc)):
+        elif await fail_publication(item["id"], lease_token, error=safe_error(exc)):
             await notify_publication(max_client, item, "failed")
     except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout) as exc:
         await _safe_defer(max_client, item, lease_token, exc)
@@ -92,18 +93,18 @@ async def process_next_publication(max_client: MaxClient) -> bool:
         httpx.RemoteProtocolError,
         ChannelPublishError,
     ) as exc:
-        if await mark_publication_uncertain(item["id"], lease_token, error=str(exc)):
+        if await mark_publication_uncertain(item["id"], lease_token, error=safe_error(exc)):
             await notify_publication(max_client, item, "uncertain")
     except Exception as exc:
         logger.exception("Ambiguous publication failure for outbox %s", item["id"])
-        if await mark_publication_uncertain(item["id"], lease_token, error=str(exc)):
+        if await mark_publication_uncertain(item["id"], lease_token, error=safe_error(exc)):
             await notify_publication(max_client, item, "uncertain")
     else:
         try:
             completed = await complete_publication(item["id"], lease_token, published)
         except Exception as exc:
             logger.exception("Failed to save published outbox item %s", item["id"])
-            await mark_publication_uncertain(item["id"], lease_token, error=str(exc))
+            await mark_publication_uncertain(item["id"], lease_token, error=safe_error(exc))
             await notify_publication(max_client, item, "uncertain")
         else:
             if completed:

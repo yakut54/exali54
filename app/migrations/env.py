@@ -17,7 +17,7 @@ _MIGRATION_LOCK_ID = 7342901
 
 
 def _database_url() -> str:
-    url = settings.DATABASE_URL
+    url = settings.database_url
     if url.startswith("postgresql://"):
         return url.replace("postgresql://", "postgresql+asyncpg://", 1)
     if url.startswith("postgres://"):

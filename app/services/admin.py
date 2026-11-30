@@ -1,7 +1,4 @@
-import io
 import logging
-
-from PIL import Image
 
 from bot.transport.client import MaxClient
 from bot.ui.keyboards import admin_keyboard, back_to_home_keyboard
@@ -14,6 +11,7 @@ from services.channel.outbox_store import (
     publication_result,
 )
 from services.channel.publisher import ChannelConfigurationError, channel_request_keyboard_for
+from services.media import MediaValidationError, prepare_image, validate_image_urls
 from services.states import set_user_state
 
 logger = logging.getLogger("max-bot.admin")
@@ -31,24 +29,6 @@ def channel_admin_panel_text() -> str:
     return "🛠 **Админка канала**\n\nДоступна только публикация постов в канал."
 
 
-def _image_filename(image_bytes: bytes, index: int) -> str:
-    try:
-        with Image.open(io.BytesIO(image_bytes)) as image:
-            image_format = (image.format or "JPEG").upper()
-    except Exception:
-        image_format = "JPEG"
-    extension = {
-        "JPEG": "jpg",
-        "JPG": "jpg",
-        "PNG": "png",
-        "GIF": "gif",
-        "TIFF": "tiff",
-        "BMP": "bmp",
-        "HEIC": "heic",
-    }.get(image_format, "jpg")
-    return f"channel_{index}.{extension}"
-
-
 async def queue_admin_channel_post(
     user_id: int,
     idempotency_key: str,
@@ -59,6 +39,9 @@ async def queue_admin_channel_post(
 ) -> QueuedPublication:
     if not settings.channel_configured or settings.MAX_CHANNEL_ID is None:
         raise ChannelConfigurationError("MAX_CHANNEL_ID is not configured")
+    if len(text) > settings.MAX_TEXT_LENGTH:
+        raise MediaValidationError("Post text is too long")
+    validate_image_urls(image_urls)
     existing = await get_publication_by_key(idempotency_key)
     if existing:
         result = publication_result(existing)
@@ -67,9 +50,14 @@ async def queue_admin_channel_post(
 
     buttons = channel_request_keyboard_for(max_client)
     attachments: list[dict] = []
+    total_bytes = 0
     for index, url in enumerate(image_urls, start=1):
         image_bytes = await max_client.download_file(url)
-        payload = await max_client.upload_image(image_bytes, _image_filename(image_bytes, index))
+        total_bytes += len(image_bytes)
+        if total_bytes > settings.MEDIA_MAX_TOTAL_BYTES:
+            raise MediaValidationError("Total image size is too large")
+        normalized, filename = await prepare_image(image_bytes, index)
+        payload = await max_client.upload_image(normalized, filename)
         attachments.append({"type": "image", "payload": payload})
 
     try:

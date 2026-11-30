@@ -2,11 +2,14 @@ import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
+from config import settings
 from services.channel.dto import ChannelRequestItem, ParsedChannelRequest
 from services.channel.formatter import format_channel_request
 from services.channel.metrics import ChannelRequestMetrics, calculate_request_metrics
+from services.channel.numbers import parse_decimal
 from services.channel.request_parser import parse_channel_request
 from services.channel.validation import ChannelRequestValidation, normalize_phone, validate_channel_request
+from services.rate_limit import allow_request
 
 
 @dataclass(frozen=True)
@@ -30,11 +33,8 @@ def _jsonable(value):
 
 def _decimal_fields(values: dict) -> dict:
     for key in ("weight_t", "rate_value"):
-        if values.get(key) is not None:
-            try:
-                values[key] = Decimal(str(values[key]))
-            except Exception:
-                values[key] = None
+        maximum = settings.MAX_WEIGHT_T if key == "weight_t" else settings.MAX_TOTAL_RATE
+        values[key] = parse_decimal(values.get(key), maximum=maximum)
     return values
 
 
@@ -47,7 +47,10 @@ def _parsed_from_dict(data: dict) -> ParsedChannelRequest | None:
         return None
     values = _decimal_fields(dict(data))
     items = []
-    for raw_item in values.pop("additional_items", []) or []:
+    raw_items = values.pop("additional_items", []) or []
+    if not isinstance(raw_items, list):
+        raw_items = []
+    for raw_item in raw_items[: settings.MAX_ADDITIONAL_ITEMS]:
         if not isinstance(raw_item, dict):
             continue
         try:
@@ -91,7 +94,24 @@ async def prepare_from_parsed(parsed: ParsedChannelRequest) -> PreparedChannelRe
     return PreparedChannelRequest(parsed, validation, metrics, formatted, additional_metrics)
 
 
-async def prepare_channel_request(raw_text: str) -> PreparedChannelRequest:
+def _rate_limited_request() -> PreparedChannelRequest:
+    validation = ChannelRequestValidation(
+        ok=False,
+        phone=None,
+        missing_type=False,
+        missing_phone=False,
+        missing_content=False,
+        parse_failed=False,
+        message="⏳ Слишком много запросов. Попробуй через минуту.",
+    )
+    return PreparedChannelRequest(None, validation, None, None)
+
+
+async def prepare_channel_request(raw_text: str, user_id: int | None = None) -> PreparedChannelRequest:
+    if user_id is not None and not await allow_request(
+        f"llm:{user_id}", settings.LLM_RATE_LIMIT, settings.LLM_RATE_WINDOW
+    ):
+        return _rate_limited_request()
     parsed = await parse_channel_request(raw_text)
     if parsed is None:
         return PreparedChannelRequest(None, validate_channel_request(None), None, None)

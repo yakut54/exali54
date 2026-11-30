@@ -5,6 +5,7 @@ from contextlib import suppress
 
 from bot.handlers import handle_update
 from bot.transport.client import MaxClient
+from config import settings
 from db import (
     claim_next_update,
     close_db_pool,
@@ -13,19 +14,27 @@ from db import (
     init_db_pool,
     recover_stuck_updates,
 )
+from logging_safe import configure_logging, safe_error
 from services.channel.outbox import process_next_publication
 from services.channel.outbox_notifications import process_pending_notifications
 from services.channel.outbox_store import recover_expired_publications
+from worker_health import touch_heartbeat
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+configure_logging(
+    (
+        settings.max_bot_token,
+        settings.webhook_secret,
+        settings.deepseek_api_key,
+        settings.dadata_api_key,
+        settings.service_admin_token,
+    )
 )
 logger = logging.getLogger("max-bot.worker")
 
 
 async def _run_inbox_loop(client: MaxClient) -> None:
     while True:
+        touch_heartbeat("inbox")
         update = await claim_next_update()
         if update is None:
             await asyncio.sleep(0.5)
@@ -39,7 +48,7 @@ async def _run_inbox_loop(client: MaxClient) -> None:
             raise
         except Exception as exc:
             logger.exception("Failed to process inbox update %s", update["update_key"])
-            await fail_update(update["id"], str(exc))
+            await fail_update(update["id"], safe_error(exc))
         else:
             await complete_update(update["id"])
             logger.info("Processed inbox update %s", update["update_key"])
@@ -49,6 +58,7 @@ async def _run_outbox_loop(client: MaxClient) -> None:
     loop = asyncio.get_running_loop()
     last_recovery = 0.0
     while True:
+        touch_heartbeat("outbox")
         if loop.time() - last_recovery >= 30:
             await recover_expired_publications()
             last_recovery = loop.time()
@@ -65,6 +75,7 @@ async def _run_outbox_loop(client: MaxClient) -> None:
 
 
 async def run_worker() -> None:
+    settings.validate_runtime()
     await init_db_pool()
     await recover_stuck_updates()
     await recover_expired_publications()

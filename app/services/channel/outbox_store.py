@@ -94,6 +94,17 @@ async def recover_expired_publications() -> int:
     return len(rows)
 
 
+async def pending_publication_count(conn, user_id: int) -> int:
+    count = await conn.fetchval(
+        """
+        SELECT COUNT(*) FROM channel_publication_outbox
+        WHERE notify_user_id = $1 AND status IN ('pending', 'sending', 'uncertain')
+        """,
+        user_id,
+    )
+    return int(count)
+
+
 async def set_publication_notification(outbox_id: int, mid: str, text: str) -> None:
     async with get_db_pool().acquire() as conn:
         await conn.execute(

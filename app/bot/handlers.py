@@ -473,7 +473,7 @@ async def _handle_channel_request_phone(ctx: MessageCtx, state: dict) -> None:
         )
         return
     if is_full_request_text(ctx.text):
-        await _route_prepared_channel_request(ctx, await prepare_channel_request(ctx.text), ctx.text)
+        await _route_prepared_channel_request(ctx, await prepare_channel_request(ctx.text, ctx.user_id), ctx.text)
         return
     await ctx.fresh(
         "Не удалось распознать телефон. Пришли +7 999 123-45-67 "
@@ -493,7 +493,7 @@ async def _handle_channel_request_type(ctx: MessageCtx, state: dict) -> None:
         )
         return
     if is_full_request_text(ctx.text):
-        await _route_prepared_channel_request(ctx, await prepare_channel_request(ctx.text), ctx.text)
+        await _route_prepared_channel_request(ctx, await prepare_channel_request(ctx.text, ctx.user_id), ctx.text)
         return
     await ctx.fresh("Напиши «Груз» или «Транспорт».", back_to_home_keyboard())
 
@@ -505,7 +505,7 @@ async def _on_free_message(ctx: MessageCtx) -> None:
     request_id = state.get("channel_request_id")
 
     if name == "wait_channel_request":
-        await _route_prepared_channel_request(ctx, await prepare_channel_request(ctx.text), ctx.text)
+        await _route_prepared_channel_request(ctx, await prepare_channel_request(ctx.text, ctx.user_id), ctx.text)
     elif name == "wait_channel_request_phone":
         await _handle_channel_request_phone(ctx, state)
     elif name == "wait_channel_request_type":

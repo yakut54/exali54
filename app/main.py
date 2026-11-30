@@ -1,62 +1,59 @@
 import asyncio
 import hashlib
 import hmac
-import json
 import logging
+import time
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 
-from bot.transport.client import WEBHOOK_URL, MaxClient
+from bot.transport.client import MaxClient
 from config import settings
-from db import close_db_pool, enqueue_update, init_db_pool
+from db import close_db_pool, enqueue_update, get_db_pool, init_db_pool
+from logging_safe import configure_logging
 from services.channel.admins import refresh_channel_admins
+from services.rate_limit import allow_request
+from webhook_security import read_json_body, update_key, validate_update
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+configure_logging(
+    (
+        settings.max_bot_token,
+        settings.webhook_secret,
+        settings.deepseek_api_key,
+        settings.dadata_api_key,
+        settings.service_admin_token,
+    )
 )
 logger = logging.getLogger("max-bot")
 
-max_client = MaxClient()
+_webhook_ready = False
+_status_lock = asyncio.Lock()
+_status_cache: dict = {"checked_at": 0.0, "data": None}
 
 
-def _update_key(payload: dict) -> str:
-    callback = payload.get("callback")
-    if isinstance(callback, dict) and callback.get("callback_id"):
-        return f"callback:{callback['callback_id']}"
-    message = payload.get("message")
-    body = message.get("body") if isinstance(message, dict) else None
-    if isinstance(body, dict) and body.get("mid"):
-        return f"message:{body['mid']}"
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return f"payload:{hashlib.sha256(raw.encode()).hexdigest()}"
-
-
-async def _register_webhook_forever() -> None:
-    """Register the webhook on startup and retry until MAX accepts it."""
+async def _register_webhook_forever(client: MaxClient) -> None:
+    global _webhook_ready
     delay = 5
     while True:
         try:
-            await max_client.ensure_webhook(
-                WEBHOOK_URL,
-                settings.MAX_WEBHOOK_SECRET or None,
-            )
-            logger.info("Webhook is ready: %s", WEBHOOK_URL)
-            return
+            await client.ensure_webhook(settings.MAX_WEBHOOK_URL, settings.webhook_secret)
         except asyncio.CancelledError:
             raise
         except Exception:
+            _webhook_ready = False
             logger.exception("Failed to register webhook, retrying in %ss", delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 300)
+        else:
+            _webhook_ready = True
+            logger.info("Webhook is ready")
+            return
 
 
-async def _refresh_channel_admins_forever() -> None:
+async def _refresh_channel_admins_forever(client: MaxClient) -> None:
     while True:
         try:
-            await refresh_channel_admins(max_client)
+            await refresh_channel_admins(client)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -66,12 +63,13 @@ async def _refresh_channel_admins_forever() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings.validate_runtime()
     await init_db_pool()
+    client = MaxClient()
+    app.state.max_client = client
     logger.info("Database pool started")
-
-    registration_task = asyncio.create_task(_register_webhook_forever(), name="max-webhook-registration")
-    admin_refresh_task = asyncio.create_task(_refresh_channel_admins_forever(), name="max-channel-admin-refresh")
-
+    registration_task = asyncio.create_task(_register_webhook_forever(client), name="max-webhook-registration")
+    admin_refresh_task = asyncio.create_task(_refresh_channel_admins_forever(client), name="max-channel-admin-refresh")
     try:
         yield
     finally:
@@ -81,58 +79,81 @@ async def lifespan(app: FastAPI):
             await admin_refresh_task
         with suppress(asyncio.CancelledError):
             await registration_task
+        await client.aclose()
+        await close_db_pool()
         logger.info("Background tasks stopped")
 
-        await max_client.aclose()
-        await close_db_pool()
-        logger.info("Database pool closed")
 
+_update_key = update_key
 
-app = FastAPI(title="MAX Bot", lifespan=lifespan)
+app = FastAPI(title="MAX Bot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.get("/")
+@app.get("/healthz")
 async def healthcheck():
-    return {"status": "ok", "service": "max-bot", "transport": "webhook"}
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+async def readyz():
+    if not _webhook_ready:
+        raise HTTPException(status_code=503, detail="not ready")
+    try:
+        async with get_db_pool().acquire() as conn:
+            await conn.fetchval("SELECT 1")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="database not ready") from exc
+    return {"status": "ready"}
 
 
 @app.post("/webhook")
 async def webhook(request: Request):
-    """Receive MAX updates. MAX expects HTTP 200 within 30 seconds."""
-    if settings.MAX_WEBHOOK_SECRET:
-        provided = request.headers.get("X-Max-Bot-Api-Secret", "")
-        if not hmac.compare_digest(provided, settings.MAX_WEBHOOK_SECRET):
-            client = request.client.host if request.client else "unknown"
-            logger.warning("Rejected webhook with invalid secret (client=%s)", client)
-            raise HTTPException(status_code=403, detail="invalid secret")
+    headers = request.headers.getlist("X-Max-Bot-Api-Secret")
+    if len(headers) != 1 or len(headers[0]) > 256:
+        raise HTTPException(status_code=403, detail="invalid secret")
+    if not hmac.compare_digest(headers[0].encode(), settings.webhook_secret.encode()):
+        raise HTTPException(status_code=403, detail="invalid secret")
 
-    try:
-        payload = await request.json()
-    except Exception as exc:
-        logger.warning("Webhook body is not valid JSON")
-        raise HTTPException(status_code=400, detail="invalid json") from exc
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = "webhook:" + hashlib.sha256(client_ip.encode()).hexdigest()
+    if not await allow_request(rate_key, settings.WEBHOOK_RATE_LIMIT, settings.WEBHOOK_RATE_WINDOW):
+        raise HTTPException(status_code=429, detail="rate limited")
 
-    if not isinstance(payload, dict):
-        logger.warning("Webhook body is not a JSON object: %r", payload)
-        raise HTTPException(status_code=400, detail="invalid payload")
-
-    update_key = _update_key(payload)
-    if not await enqueue_update(update_key, payload):
-        logger.info("Duplicate webhook ignored: %s", update_key)
+    payload = await read_json_body(request)
+    if not validate_update(payload):
+        return {"ok": True, "ignored": True}
+    key = update_key(payload)
+    if not await enqueue_update(key, payload):
+        logger.info("Duplicate webhook ignored: %s", key[:16])
         return {"ok": True, "duplicate": True}
-    logger.info("Webhook enqueued: %s", update_key)
+    logger.info("Webhook enqueued: %s", key[:16])
     return {"ok": True}
 
 
 @app.get("/webhook/status")
-async def webhook_status():
-    """Show the subscriptions MAX currently has for this bot."""
-    try:
-        subscriptions = await max_client.get_subscriptions()
-    except Exception:
-        logger.exception("Failed to fetch subscriptions")
-        return JSONResponse(
-            status_code=502,
-            content={"ok": False, "url": WEBHOOK_URL},
-        )
-    return {"ok": True, "url": WEBHOOK_URL, "subscriptions": subscriptions}
+async def webhook_status(request: Request):
+    token = settings.service_admin_token
+    if not token:
+        raise HTTPException(status_code=404)
+    provided = request.headers.get("authorization", "")
+    expected = f"Bearer {token}"
+    if len(provided) > 512 or not hmac.compare_digest(provided.encode(), expected.encode()):
+        raise HTTPException(status_code=401)
+
+    async with _status_lock:
+        if time.monotonic() - _status_cache["checked_at"] < 10 and _status_cache["data"] is not None:
+            return _status_cache["data"]
+        try:
+            subscriptions = await request.app.state.max_client.get_subscriptions()
+        except Exception as exc:
+            logger.exception("Failed to fetch subscriptions")
+            raise HTTPException(status_code=502) from exc
+        data = {
+            "ok": True,
+            "registration_ready": _webhook_ready,
+            "subscription_count": len(subscriptions),
+            "matches_expected": any(isinstance(item, dict) and item.get("url") == settings.MAX_WEBHOOK_URL for item in subscriptions),
+        }
+        _status_cache.update(checked_at=time.monotonic(), data=data)
+        return data

@@ -1,7 +1,9 @@
+from config import settings
 from db import get_db_pool
 from services.channel.outbox_store import (
     OutboxStateError,
     QueuedPublication,
+    pending_publication_count,
     publication_result,
 )
 
@@ -42,6 +44,8 @@ async def enqueue_channel_request_publication(
             return QueuedPublication(None, "uncertain")
         if request["status"] != "ready":
             return None
+        if await pending_publication_count(conn, user_id) >= settings.MAX_PENDING_PUBLICATIONS:
+            raise OutboxStateError("Too many pending publications")
         row = await conn.fetchrow(
             """
                 INSERT INTO channel_publication_outbox (
@@ -82,6 +86,8 @@ async def enqueue_admin_publication(
         )
         if existing:
             return _required_result(dict(existing))
+        if await pending_publication_count(conn, admin_user_id) >= settings.MAX_PENDING_PUBLICATIONS:
+            raise OutboxStateError("Too many pending publications")
         if expected_revision is not None:
             state = await conn.fetchrow(
                 "SELECT revision FROM user_states WHERE user_id = $1 FOR UPDATE",

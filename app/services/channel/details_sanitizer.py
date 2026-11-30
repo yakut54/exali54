@@ -1,6 +1,7 @@
 import re
 
 from services.channel.dto import ParsedChannelRequest
+from services.channel.validation import mask_phones
 
 
 def _tokens(value: str) -> set[str]:
@@ -42,7 +43,7 @@ def sanitize_details(details: str | None, parsed: ParsedChannelRequest) -> str |
         if not item:
             continue
         lowered = item.lower()
-        if re.search(r"(?<!\d)(?:\+7|8)[\d\s()\-]{10,}", item):
+        if mask_phones(item) != item:
             continue
         if re.search(r"(?i)\b(?:свободн[аы]\s*2|дополнительный\s+маршрут|2\))\b", item):
             continue

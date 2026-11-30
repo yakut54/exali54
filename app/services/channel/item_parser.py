@@ -1,7 +1,6 @@
-import re
-from decimal import Decimal, InvalidOperation
-
+from config import settings
 from services.channel.dto import ChannelRequestItem
+from services.channel.numbers import parse_decimal
 from services.cities_dict import normalize_city_name
 
 
@@ -9,23 +8,9 @@ def _text(value) -> str | None:
     if not isinstance(value, str):
         return None
     clean = value.strip()
-    return clean or None
-
-
-def _decimal(value) -> Decimal | None:
-    if value is None or isinstance(value, bool):
+    if not clean or len(clean) > settings.MAX_FIELD_LENGTH or "\x00" in clean:
         return None
-    raw = str(value).replace(" ", "").replace("\u00a0", "").strip()
-    raw = (
-        raw.replace(".", "")
-        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw)
-        else raw.replace(",", ".")
-    )
-    try:
-        result = Decimal(raw)
-    except (InvalidOperation, ValueError):
-        return None
-    return result if result.is_finite() and result > 0 else None
+    return clean
 
 
 def has_content(item: ChannelRequestItem) -> bool:
@@ -53,7 +38,10 @@ def has_content(item: ChannelRequestItem) -> bool:
 
 def parse_additional_items(data: dict, default_type: str | None) -> tuple[ChannelRequestItem, ...]:
     items = []
-    for raw in data.get("additional_items") or []:
+    raw_items = data.get("additional_items") or []
+    if not isinstance(raw_items, list):
+        return ()
+    for raw in raw_items[: settings.MAX_ADDITIONAL_ITEMS]:
         item = item_from_data(raw, default_type)
         if item is not None:
             items.append(item)
@@ -65,6 +53,10 @@ def item_from_data(data: dict, default_type: str | None) -> ChannelRequestItem |
         return None
     from_city = _text(data.get("from_city"))
     to_city = _text(data.get("to_city"))
+    rate_type = data.get("rate_type") if data.get("rate_type") in ("total", "per_ton", "per_km") else None
+    rate_value = parse_decimal(data.get("rate_value"))
+    if rate_type in ("per_ton", "per_km") and rate_value is not None and rate_value > settings.MAX_UNIT_RATE:
+        rate_value = None
     item = ChannelRequestItem(
         type=data.get("type") if data.get("type") in ("cargo", "transport") else default_type,
         from_city=normalize_city_name(from_city) if from_city else None,
@@ -72,10 +64,10 @@ def item_from_data(data: dict, default_type: str | None) -> ChannelRequestItem |
         cargo_name=_text(data.get("cargo_name")),
         body_type=_text(data.get("body_type")),
         vehicle_type=_text(data.get("vehicle_type")),
-        weight_t=_decimal(data.get("weight_t")),
+        weight_t=parse_decimal(data.get("weight_t"), maximum=settings.MAX_WEIGHT_T),
         cargo_date=_text(data.get("cargo_date")),
-        rate_type=data.get("rate_type") if data.get("rate_type") in ("total", "per_ton", "per_km") else None,
-        rate_value=_decimal(data.get("rate_value")),
+        rate_type=rate_type,
+        rate_value=rate_value,
         vat=data.get("vat") if isinstance(data.get("vat"), bool) else None,
         details=_text(data.get("details")),
         loading_type=_text(data.get("loading_type")),

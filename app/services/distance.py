@@ -26,7 +26,7 @@ async def _cached(keys: tuple[str, str]) -> tuple[int, bool] | None:
 async def _geocode(client: httpx.AsyncClient, city: str) -> tuple[float, float] | None:
     response = await client.post(
         GEOCODE_URL,
-        headers={"Authorization": f"Token {settings.DADATA_API_KEY}"},
+        headers={"Authorization": f"Token {settings.dadata_api_key}"},
         json={"query": city, "count": 1, "from_bound": {"value": "city"}, "to_bound": {"value": "settlement"}},
     )
     response.raise_for_status()
@@ -46,7 +46,7 @@ def _haversine(a: tuple[float, float], b: tuple[float, float]) -> int:
 
 async def get_road_distance_km(city_from: str | None, city_to: str | None) -> tuple[int, bool] | None:
     a, b = _clean(city_from), _clean(city_to)
-    if not a or not b or a == b or not settings.DADATA_API_KEY:
+    if not a or not b or a == b or not settings.dadata_api_key:
         return None
     keys = (f"{a}->{b}", f"{b}->{a}")
     if cached := await _cached(keys):
@@ -68,6 +68,8 @@ async def get_road_distance_km(city_from: str | None, city_to: str | None) -> tu
             result = (_haversine(first, second), True)
         except (UnboundLocalError, TypeError):
             return None
+    if not 1 <= result[0] <= settings.MAX_DISTANCE_KM:
+        return None
     async with get_db_pool().acquire() as conn:
         await conn.executemany(
             "INSERT INTO route_cache (route_key, distance_km, is_approx) VALUES ($1, $2, $3) ON CONFLICT (route_key) DO UPDATE SET distance_km = EXCLUDED.distance_km, is_approx = EXCLUDED.is_approx, fetched_at = NOW()",

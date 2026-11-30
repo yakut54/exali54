@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from bot.transport.client import MaxClient
 from config import settings
 from db import get_db_pool
+from logging_safe import safe_error
 
 logger = logging.getLogger("max-bot.channel.admins")
 _sync_lock = asyncio.Lock()
@@ -51,9 +52,9 @@ async def refresh_channel_admins(max_client: MaxClient, force: bool = False) -> 
                     """,
                     chat_id,
                     datetime.now(UTC),
-                    str(exc)[:1000],
+                    safe_error(exc)[:1000],
                 )
-            logger.warning("Failed to refresh channel admins for %s: %s", chat_id, exc)
+            logger.warning("Failed to refresh channel admins for %s: %s", chat_id, safe_error(exc))
             return False
 
         checked_at = datetime.now(UTC)

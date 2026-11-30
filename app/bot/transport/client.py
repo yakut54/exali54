@@ -5,6 +5,7 @@ import mimetypes
 import httpx
 
 from bot.transport.documents import download_file as download_document
+from bot.transport.documents import validate_media_url
 from bot.transport.errors import MaxApiError
 from config import settings
 
@@ -26,7 +27,7 @@ class MaxClient:
     def __init__(self) -> None:
         self._client = httpx.AsyncClient(
             base_url=settings.MAX_API_URL,
-            headers={"Authorization": settings.MAX_BOT_TOKEN},
+            headers={"Authorization": settings.max_bot_token},
             timeout=30.0,
         )
         self.bot_username: str = settings.MAX_BOT_USERNAME
@@ -115,11 +116,11 @@ class MaxClient:
             "/messages", params={"message_id": message_id}, json=self._build_body(text, buttons)
         )
         if response.is_error:
-            logger.warning("MAX PUT /messages failed (%s): %s", response.status_code, response.text)
+            logger.warning("MAX PUT /messages failed (%s)", response.status_code)
             return {}
         data = response.json()
         if isinstance(data, dict) and data.get("success") is False:
-            logger.warning("MAX PUT /messages rejected: %s", data)
+            logger.warning("MAX PUT /messages rejected")
             return {}
         return data
 
@@ -130,7 +131,7 @@ class MaxClient:
             "/answers", params={"callback_id": callback_id}, json={"notification": notification}
         )
         if response.is_error:
-            logger.warning("MAX /answers failed (%s): %s", response.status_code, response.text)
+            logger.warning("MAX /answers failed (%s)", response.status_code)
             return {}
         return response.json()
 
@@ -140,19 +141,19 @@ class MaxClient:
         ]
         response = await self._client.patch("/me/commands", json={"commands": commands})
         if response.is_error:
-            logger.warning("MAX PATCH /me/commands failed (%s): %s", response.status_code, response.text)
+            logger.warning("MAX PATCH /me/commands failed (%s)", response.status_code)
             return {}
         return response.json()
 
-    async def set_webhook(self, url: str, secret: str | None = None) -> dict:
-        body: dict = {"url": url, "update_types": UPDATE_TYPES}
-        if secret:
-            body["secret"] = secret
+    async def set_webhook(self, url: str, secret: str) -> dict:
+        if len(secret) < 32:
+            raise ValueError("Webhook secret must contain at least 32 characters")
+        body: dict = {"url": url, "update_types": UPDATE_TYPES, "secret": secret}
         response = await self._client.post("/subscriptions", json=body)
         response.raise_for_status()
         data = response.json()
         if isinstance(data, dict) and data.get("success") is False:
-            raise RuntimeError(f"MAX rejected webhook subscription: {data}")
+            raise RuntimeError("MAX rejected webhook subscription")
         return data
 
     async def get_subscriptions(self) -> list[dict]:
@@ -179,7 +180,7 @@ class MaxClient:
         response.raise_for_status()
         return response.json()
 
-    async def ensure_webhook(self, url: str, secret: str | None = None) -> dict:
+    async def ensure_webhook(self, url: str, secret: str) -> dict:
         for sub in await self.get_subscriptions():
             if isinstance(sub, dict) and (old_url := sub.get("url")):
                 await self.delete_subscription(old_url)
@@ -201,11 +202,13 @@ class MaxClient:
         upload_url = upload.json().get("url")
         if not isinstance(upload_url, str) or not upload_url:
             raise RuntimeError("MAX upload response does not contain url")
+        validate_media_url(upload_url)
         content_type = mimetypes.guess_type(filename)[0] or "image/jpeg"
-        uploaded = await self._client.post(
-            upload_url,
-            files={"data": (filename, image_bytes, content_type)},
-        )
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as upload_client:
+            uploaded = await upload_client.post(
+                upload_url,
+                files={"data": (filename, image_bytes, content_type)},
+            )
         uploaded.raise_for_status()
         payload = uploaded.json()
         if not isinstance(payload, dict):

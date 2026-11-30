@@ -3,6 +3,10 @@ from dataclasses import dataclass
 
 from services.channel.dto import ParsedChannelRequest
 
+PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?\s*7|8)?[\s\-()]*9\d{2}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}(?!\d)"
+)
+
 
 @dataclass(frozen=True)
 class ChannelRequestValidation:
@@ -26,6 +30,15 @@ def normalize_phone(raw: str | None) -> str | None:
     if len(digits) != 11 or not digits.startswith("7"):
         return None
     return digits
+
+
+def extract_phone(text: str) -> str | None:
+    match = PHONE_RE.search(text)
+    return normalize_phone(match.group(0)) if match else None
+
+
+def mask_phones(text: str) -> str:
+    return PHONE_RE.sub("[PHONE]", text)
 
 
 def format_phone(digits: str | None) -> str | None:
