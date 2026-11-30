@@ -12,6 +12,6 @@ docker compose exec -T bot python -m unittest discover -s tests -v
 
 - AI-разбор, валидация, форматирование и метрики заявок;
 - FSM revision и защита от устаревших callback-кнопок;
-- JSONB codec и схема базы на чистой установке.
+- JSONB codec и схема базы на чистой установке через `alembic upgrade head`.
 
 Автотесты калькулятора, ИНН и ТТН удалены вместе с legacy-модулями. Для внешних API DeepSeek и DaData нужны отдельные ручные проверки: unit-тесты не гарантируют их ответы.

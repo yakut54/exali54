@@ -83,11 +83,11 @@ flowchart LR
 ### Стек
 
 - **Python 3.12**, FastAPI + Uvicorn
-- **PostgreSQL 16** + `asyncpg`, чистый SQL без ORM
+- **PostgreSQL 16** + `asyncpg`, Alembic-миграции
 - **httpx** — MAX Bot API, DaData, DeepSeek
-- **Pillow + img2pdf** — обработка фото и сборка PDF
+- **Pillow** — обработка админских фото
 - **Caddy** — HTTPS и прокси на `bot:8000`
-- **Docker Compose** — `db`, `bot`, `caddy`
+- **Docker Compose** — `db`, `bot`, `worker`, `caddy`; `migrate` запускается отдельно
 
 ---
 
@@ -115,16 +115,18 @@ flowchart LR
 ### 2. Запуск
 
 ```bash
-docker compose up -d --build
+docker compose --profile tools run --rm migrate
+docker compose up -d --build bot worker caddy
 ```
 
 Compose поднимает:
 
 - `db` — PostgreSQL 16, порт `127.0.0.1:5432` (только локально);
-- `bot` — FastAPI на `:8000`, volume `ttn_data:/data/ttn`;
+- `bot` — FastAPI на `:8000`;
+- `worker` — обработка durable inbox;
 - `caddy` — HTTPS для домена из `Caddyfile` и прокси на бота.
 
-Таблицы создаются автоматически при старте (`app/db.py`, `INIT_SQL`, всё через `IF NOT EXISTS`).
+Схема БД применяется только отдельной командой `alembic upgrade head`. При старте `bot` и `worker` DDL не выполняется.
 
 ### 3. Проверка
 
@@ -142,13 +144,15 @@ curl -X POST http://localhost:8000/setup-webhook  # пересоздать по�
 
 ```text
 exali54/
-├─ docker-compose.yml      # db + bot + caddy, volume ttn_data
+├─ docker-compose.yml      # db + bot + worker + caddy, отдельный migrate
 ├─ Caddyfile               # HTTPS на домен, RSA-сертификат
 ├─ .env.example            # шаблон секретов
 └─ app/
    ├─ main.py              # FastAPI, lifespan, /webhook, /setup-webhook, /webhook/status
    ├─ config.py            # настройки из .env (pydantic-settings)
-   ├─ db.py                # пул asyncpg + INIT_SQL
+   ├─ db.py                # пул asyncpg и операции inbox
+   ├─ alembic.ini          # конфигурация миграций
+   ├─ migrations/          # версионируемая схема PostgreSQL
    ├─ Dockerfile           # python:3.12-slim + сертификаты Минцифры
    ├─ requirements.txt
    ├─ prompts/
@@ -216,8 +220,9 @@ exali54/
 
 ```bash
 cd app
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 export DATABASE_URL=postgresql://botuser:botpassword@localhost:5432/botdb
+alembic upgrade head
 uvicorn main:app --reload
 ```
 
@@ -226,7 +231,7 @@ uvicorn main:app --reload
 - **Сертификаты Минцифры** ставятся в образ (`Dockerfile`), иначе часть российских API не проходит TLS-проверку.
 - **Секрет вебхука** проверяется через `hmac.compare_digest`; без `MAX_WEBHOOK_SECRET` проверка отключается.
 - **Логи** — `logging` в stdout, Caddy редактирует `X-Max-Bot-Api-Secret` в логах.
-- **Тестов пока нет** — проверка идёт на сервере и в DBeaver; при добавлении тестов начать стоит с `calculator.py` (табличные кейсы по режимам).
+- **Проверки** — Ruff, mypy, webhook unit-тесты и миграционный smoke в CI; канальные сценарии проверяются отдельными smoke-скриптами.
 
 ---
 

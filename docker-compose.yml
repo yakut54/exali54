@@ -40,6 +40,15 @@ services:
       db:
         condition: service_healthy
 
+  migrate:
+    build: ./app
+    command: ["alembic", "upgrade", "head"]
+    env_file: .env
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+
   caddy:
     image: caddy:2-alpine
     restart: always

@@ -3,7 +3,6 @@ import json
 import asyncpg
 
 from config import settings
-from db_schema import INIT_SQL
 
 _pool: asyncpg.Pool | None = None
 
@@ -26,12 +25,6 @@ async def init_db_pool() -> asyncpg.Pool:
             max_size=10,
             init=_init_connection,
         )
-        async with _pool.acquire() as conn:
-            await conn.execute("SELECT pg_advisory_lock(7342901)")
-            try:
-                await conn.execute(INIT_SQL)
-            finally:
-                await conn.execute("SELECT pg_advisory_unlock(7342901)")
     return _pool
 
 
