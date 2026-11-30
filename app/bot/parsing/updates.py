@@ -21,6 +21,10 @@ def extract_chat_id(payload: dict) -> int | None:
         if isinstance(rec := msg.get("recipient"), dict) and (cid := as_int(rec.get("chat_id"))) is not None:
             return cid
         return as_int(msg.get("chat_id"))
+    if isinstance(callback := payload.get("callback"), dict) and isinstance(msg := callback.get("message"), dict):
+        if isinstance(rec := msg.get("recipient"), dict) and (cid := as_int(rec.get("chat_id"))) is not None:
+            return cid
+        return as_int(msg.get("chat_id"))
     return None
 
 
@@ -56,6 +60,8 @@ def extract_user_id(payload: dict) -> int | None:
 
 def extract_msg_body(payload: dict) -> tuple[str | None, str]:
     msg = payload.get("message")
+    if not isinstance(msg, dict) and isinstance(payload.get("callback"), dict):
+        msg = payload["callback"].get("message")
     body = msg.get("body") if isinstance(msg, dict) else None
     if not isinstance(body, dict):
         return None, ""
