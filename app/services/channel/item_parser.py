@@ -1,4 +1,5 @@
 from config import settings
+from services.channel.basic_fallbacks import normalize_cargo_date
 from services.channel.dto import ChannelRequestItem
 from services.channel.numbers import parse_decimal
 from services.cities_dict import normalize_city_name
@@ -57,6 +58,9 @@ def item_from_data(data: dict, default_type: str | None) -> ChannelRequestItem |
     rate_value = parse_decimal(data.get("rate_value"))
     if rate_type in ("per_ton", "per_km") and rate_value is not None and rate_value > settings.MAX_UNIT_RATE:
         rate_value = None
+    date_context = " ".join(
+        str(data.get(key) or "") for key in ("vehicle_dimensions", "details", "additional_routes")
+    )
     item = ChannelRequestItem(
         type=data.get("type") if data.get("type") in ("cargo", "transport") else default_type,
         from_city=normalize_city_name(from_city) if from_city else None,
@@ -65,7 +69,7 @@ def item_from_data(data: dict, default_type: str | None) -> ChannelRequestItem |
         body_type=_text(data.get("body_type")),
         vehicle_type=_text(data.get("vehicle_type")),
         weight_t=parse_decimal(data.get("weight_t"), maximum=settings.MAX_WEIGHT_T),
-        cargo_date=_text(data.get("cargo_date")),
+        cargo_date=normalize_cargo_date(_text(data.get("cargo_date")), date_context),
         rate_type=rate_type,
         rate_value=rate_value,
         vat=data.get("vat") if isinstance(data.get("vat"), bool) else None,
@@ -77,5 +81,7 @@ def item_from_data(data: dict, default_type: str | None) -> ChannelRequestItem |
         load_type=_text(data.get("load_type")),
         vehicle_requirements=_text(data.get("vehicle_requirements")),
         vehicle_dimensions=_text(data.get("vehicle_dimensions")),
+        from_region=_text(data.get("from_region")),
+        to_region=_text(data.get("to_region")),
     )
     return item if has_content(item) else None

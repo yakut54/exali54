@@ -5,13 +5,22 @@ import logging
 import time
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from bot.parsing.updates import extract_user_id
 from bot.transport.client import MaxClient
 from config import settings
 from db import close_db_pool, enqueue_update, get_db_pool, init_db_pool
+from db_metrics import register_db_pool_collector
 from logging_safe import configure_logging
+from observability import (
+    BOT_READY,
+    BOT_WEBHOOK_READY,
+    WEBHOOK_DURATION,
+    WEBHOOK_REQUESTS,
+    WEBHOOK_RESULTS,
+)
 from services.channel.admins import refresh_channel_admins
 from services.rate_limit import allow_request
 from webhook_security import read_json_body, update_key, validate_update
@@ -42,11 +51,13 @@ async def _register_webhook_forever(client: MaxClient) -> None:
             raise
         except Exception:
             _webhook_ready = False
+            BOT_WEBHOOK_READY.set(0)
             logger.exception("Failed to register webhook, retrying in %ss", delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 300)
         else:
             _webhook_ready = True
+            BOT_WEBHOOK_READY.set(1)
             logger.info("Webhook is ready")
             return
 
@@ -65,7 +76,10 @@ async def _refresh_channel_admins_forever(client: MaxClient) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.validate_runtime()
+    BOT_READY.set(0)
+    BOT_WEBHOOK_READY.set(0)
     await init_db_pool()
+    register_db_pool_collector()
     client = MaxClient()
     app.state.max_client = client
     logger.info("Database pool started")
@@ -82,12 +96,31 @@ async def lifespan(app: FastAPI):
             await registration_task
         await client.aclose()
         await close_db_pool()
+        BOT_READY.set(0)
+        BOT_WEBHOOK_READY.set(0)
         logger.info("Background tasks stopped")
 
 
 _update_key = update_key
 
 app = FastAPI(title="MAX Bot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def webhook_metrics(request: Request, call_next):
+    if request.url.path != "/webhook":
+        return await call_next(request)
+    started = time.monotonic()
+    response = await call_next(request)
+    status = str(response.status_code)
+    WEBHOOK_REQUESTS.labels(status).inc()
+    WEBHOOK_DURATION.labels(status).observe(time.monotonic() - started)
+    return response
+
+
+@app.get("/metrics")
+async def metrics():
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/")
@@ -104,7 +137,9 @@ async def readyz():
         async with get_db_pool().acquire() as conn:
             await conn.fetchval("SELECT 1")
     except Exception as exc:
+        BOT_READY.set(0)
         raise HTTPException(status_code=503, detail="database not ready") from exc
+    BOT_READY.set(1)
     return {"status": "ready"}
 
 
@@ -123,6 +158,7 @@ async def webhook(request: Request):
 
     payload = await read_json_body(request)
     if not validate_update(payload):
+        WEBHOOK_RESULTS.labels("ignored").inc()
         return {"ok": True, "ignored": True}
     key = update_key(payload)
     user_id = extract_user_id(payload)
@@ -130,7 +166,9 @@ async def webhook(request: Request):
         user_id = None
     if not await enqueue_update(key, payload, user_id=user_id):
         logger.info("Duplicate webhook ignored: %s", key[:16])
+        WEBHOOK_RESULTS.labels("duplicate").inc()
         return {"ok": True, "duplicate": True}
+    WEBHOOK_RESULTS.labels("accepted").inc()
     logger.info("Webhook enqueued: %s", key[:16])
     return {"ok": True}
 

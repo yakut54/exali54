@@ -7,6 +7,7 @@ import sys
 from config import settings
 from db import close_db_pool, init_db_pool
 from logging_safe import configure_logging, safe_error
+from services.retention.audit import finish_retention_failure, finish_retention_success, start_retention_run
 from services.retention.policy import RetentionPolicy
 from services.retention.runner import run_cleanup
 from services.retention.states_users import expire_fsm
@@ -68,14 +69,27 @@ async def _run(args: argparse.Namespace) -> None:
                 raise ValueError("batch size must be between 1 and 5000")
             if not 1 <= args.max_batches <= 1000:
                 raise ValueError("max batches must be between 1 and 1000")
-            report = await run_cleanup(
-                policy,
-                dry_run=not args.apply,
-                backup_id=args.backup_id,
-                batch_size=args.batch_size,
-                max_batches=args.max_batches,
-                only=args.only,
-            )
+            if args.apply and not args.backup_id:
+                raise ValueError("--backup-id is required with --apply")
+            run_id = await start_retention_run() if args.apply else None
+            try:
+                report = await run_cleanup(
+                    policy,
+                    dry_run=not args.apply,
+                    backup_id=args.backup_id,
+                    batch_size=args.batch_size,
+                    max_batches=args.max_batches,
+                    only=args.only,
+                )
+            except Exception as exc:
+                if run_id is not None:
+                    await finish_retention_failure(run_id, safe_error(exc))
+                raise
+            if run_id is not None:
+                changed_rows: dict[str, int] = {}
+                for action in report["actions"]:
+                    changed_rows[action["group"]] = changed_rows.get(action["group"], 0) + action["changed"]
+                await finish_retention_success(run_id, changed_rows)
             _print(report, args.json)
             logger.info(
                 "Retention finished dry_run=%s actions=%s",

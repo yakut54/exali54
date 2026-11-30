@@ -17,6 +17,9 @@ GitHub Actions проверяет:
 - синтаксис Python;
 - webhook unit-тесты;
 - Alembic на чистой PostgreSQL дважды;
+- Compose и Caddy config;
+- Prometheus config/rules/tests через `promtool`;
+- Alertmanager config через `amtool`;
 - сборку Docker-образа;
 - импорт `main` и `worker`.
 
@@ -34,7 +37,10 @@ GitHub Actions проверяет:
 - SSRF, media limits и upload token;
 - phone masking и redaction;
 - worker heartbeat и health endpoints;
-- retention dry-run/apply, backup gate, dedup, FK guards и `expire-fsm`.
+- retention dry-run/apply, backup gate, dedup, FK guards и `expire-fsm`;
+- bot/worker metrics endpoints, DB gauges и retention audit metrics;
+- регионы/республики, габариты груза и защита дат от dimensions;
+- ролевая навигация после публикации.
 
 ## Ручная приёмка
 

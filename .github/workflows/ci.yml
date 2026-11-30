@@ -58,6 +58,21 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
+      - name: Compose config
+        run: docker compose --profile monitoring config --quiet
+
+      - name: Caddy config
+        run: docker run --rm -v "${PWD}/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10.2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Prometheus config
+        run: |
+          docker run --rm --entrypoint promtool -v "${PWD}/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -v "${PWD}/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 check rules /etc/prometheus/rules/exali54.yml --lint=all --lint-fatal
+          docker run --rm --entrypoint promtool -v "${PWD}/monitoring:/etc/prometheus:ro" prom/prometheus:v3.5.0 test rules /etc/prometheus/tests/rules.yml
+
+      - name: Alertmanager config
+        run: docker run --rm --entrypoint amtool -v "${PWD}/monitoring/alertmanager:/etc/alertmanager:ro" prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml
+
       - name: Build image
         run: docker build --quiet -t exali54-bot:ci .
 

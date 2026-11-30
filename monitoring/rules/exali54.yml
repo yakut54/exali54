@@ -1,0 +1,161 @@
+groups:
+  - name: exali54
+    rules:
+      - alert: TargetDown
+        expr: up{job=~"bot|worker|postgres|caddy|prometheus|alertmanager"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Target down: {{ $labels.job }} {{ $labels.instance }}"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: BotNotReady
+        expr: min by(instance) (exali54_bot_ready{job="bot"}) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bot is not ready"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: WorkerHeartbeatStale
+        expr: time() - max by(instance, loop) (exali54_worker_heartbeat_timestamp_seconds{job="worker"}) > 60
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Worker heartbeat stale: {{ $labels.loop }}"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: InboxFailed
+        expr: max by(instance) (exali54_inbox_updates{job="worker",status="failed"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inbox contains failed updates"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: InboxPendingOld
+        expr: max by(instance) (exali54_inbox_oldest_seconds{job="worker",status="pending"}) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pending inbox update is older than 5 minutes"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: InboxProcessingStuck
+        expr: max by(instance) (exali54_inbox_oldest_seconds{job="worker",status="processing"}) > 360
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inbox update is stuck in processing"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: OutboxUncertain
+        expr: max by(instance) (exali54_outbox_publications{job="worker",status="uncertain"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox contains uncertain publications"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: OutboxSendingStuck
+        expr: max by(instance) (exali54_outbox_oldest_seconds{job="worker",status="sending"}) > 150
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox publication is stuck in sending"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: OutboxPendingOld
+        expr: max by(instance) (exali54_outbox_oldest_seconds{job="worker",status="pending"}) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pending publication is older than 5 minutes"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: OutboxMissingAudit
+        expr: exali54_outbox_sent_missing_audit{job="worker"} > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Sent publication is missing audit post"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: MaxApiServerErrors
+        expr: sum(rate(exali54_max_api_requests_total{job=~"bot|worker",status_code=~"5.."}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MAX API server error rate is high"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: MaxApiAuthErrors
+        expr: sum(rate(exali54_max_api_requests_total{job=~"bot|worker",status_code=~"401|403"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MAX API authentication or permission failure"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: MaxApiRateLimited
+        expr: sum(rate(exali54_max_api_requests_total{job=~"bot|worker",status_code="429"}[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MAX API rate limiting detected"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: DeepSeekErrorRate
+        expr: |
+          (
+            sum(rate(exali54_deepseek_requests_total{job="worker",outcome=~"rate_limited|server_error|client_error|timeout|transport_error|invalid_response|parse_error"}[10m]))
+            /
+            sum(rate(exali54_deepseek_requests_total{job="worker"}[10m]))
+          ) > 0.2
+          and sum(rate(exali54_deepseek_requests_total{job="worker"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeepSeek error rate is high"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: DbMetricsStale
+        expr: time() - min by(scope) (exali54_db_metrics_last_success_timestamp_seconds{job="worker",scope="queues"}) > 180
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database metrics are stale"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: RetentionStale
+        expr: absent(exali54_retention_last_success_timestamp_seconds{job="worker"}) or (time() - exali54_retention_last_success_timestamp_seconds{job="worker"} > 604800)
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Retention has not succeeded recently"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+      - alert: RetentionFailure
+        expr: time() - exali54_retention_last_failure_timestamp_seconds{job="worker"} < 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Retention failed recently"
+          runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"

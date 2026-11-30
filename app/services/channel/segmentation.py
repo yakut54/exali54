@@ -58,6 +58,8 @@ def apply_primary_only_policy(
     text_fields = (
         "from_city",
         "to_city",
+        "from_region",
+        "to_region",
         "cargo_name",
         "body_type",
         "vehicle_type",

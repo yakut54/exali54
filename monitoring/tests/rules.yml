@@ -1,0 +1,36 @@
+rule_files:
+  - ../rules/exali54.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'exali54_outbox_publications{job="worker",instance="worker:9101",status="uncertain"}'
+        values: "1+0x5"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OutboxUncertain
+        exp_alerts:
+          - exp_labels:
+              instance: worker:9101
+              severity: warning
+            exp_annotations:
+              summary: "Outbox contains uncertain publications"
+              runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"
+
+  - interval: 1m
+    input_series:
+      - series: 'exali54_worker_heartbeat_timestamp_seconds{job="worker",instance="worker:9101",loop="inbox"}'
+        values: "1+0x5"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkerHeartbeatStale
+        exp_alerts:
+          - exp_labels:
+              instance: worker:9101
+              loop: inbox
+              severity: critical
+            exp_annotations:
+              summary: "Worker heartbeat stale: inbox"
+              runbook_url: "https://github.com/yakut54/exali54/blob/main/docs/runbooks/alerts.md"

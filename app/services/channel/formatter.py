@@ -12,6 +12,14 @@ def _weight(value: Decimal) -> str:
     return f"{value:g}"
 
 
+def _location(city: str | None, region: str | None = None) -> str:
+    if not city:
+        return ""
+    if region and region.lower() not in city.lower():
+        return f"{city} ({region})"
+    return city
+
+
 def _safe(value: str, limit: int = 500) -> str:
     clean = " ".join(value.split())
     for char in ("\\", "*", "_", "~", "`", "[", "]", "+", ">"):
@@ -50,9 +58,9 @@ def format_channel_request(
     if parsed.type == "transport":
         lines = ["**🚗 ТРАНСПОРТ**", ""]
         if parsed.from_city:
-            lines.append(f"📍 Находится: {_safe(parsed.from_city)}")
+            lines.append(f"📍 Находится: {_safe(_location(parsed.from_city, parsed.from_region))}")
         if parsed.to_city:
-            lines.append(f"➡️ Готов ехать: {_safe(parsed.to_city)}")
+            lines.append(f"➡️ Готов ехать: {_safe(_location(parsed.to_city, parsed.to_region))}")
         if metrics.distance_km:
             approx = "≈ " if metrics.is_distance_approx else ""
             lines.append(f"🛣 Расстояние: **{approx}{metrics.distance_km} км**")
@@ -82,21 +90,23 @@ def format_channel_request(
     else:
         lines = ["**🚚 ГРУЗ**", ""]
         if parsed.from_city and parsed.to_city:
-            route = f"{_safe(parsed.from_city)} → {_safe(parsed.to_city)}"
+            route = f"{_safe(_location(parsed.from_city, parsed.from_region))} → {_safe(_location(parsed.to_city, parsed.to_region))}"
             if metrics.distance_km:
                 approx = "≈ " if metrics.is_distance_approx else ""
                 route += f" (**{approx}{metrics.distance_km} км**)"
             lines.append(f"📍 Маршрут: {route}")
         elif parsed.from_city:
-            lines.append(f"📍 Погрузка: {_safe(parsed.from_city)}")
+            lines.append(f"📍 Погрузка: {_safe(_location(parsed.from_city, parsed.from_region))}")
         elif parsed.to_city:
-            lines.append(f"📍 Выгрузка: {_safe(parsed.to_city)}")
+            lines.append(f"📍 Выгрузка: {_safe(_location(parsed.to_city, parsed.to_region))}")
         if parsed.cargo_name:
             lines.append(f"📦 Груз: {_safe(parsed.cargo_name)}")
         if parsed.weight_t is not None:
             lines.append(f"⚖️ Тоннаж: {_weight(parsed.weight_t)} т")
         if parsed.body_type:
             lines.append(f"📐 Кузов: {_safe(parsed.body_type)}")
+        if parsed.vehicle_dimensions:
+            lines.append(f"📏 Габариты груза: {_safe(parsed.vehicle_dimensions)}")
         if parsed.cargo_date:
             lines.append(f"📅 Погрузка: {_safe(parsed.cargo_date)}")
         if parsed.load_type:

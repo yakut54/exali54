@@ -24,7 +24,9 @@
 - Несколько позиций в одном объявлении.
 - Для каждой позиции: расстояние, ставка, общая стоимость и ₽/км.
 - Догруз, тип кузова, погрузка/выгрузка, документы, оплата, габариты.
-- Нормализация городов и сокращений, включая `Н.Бестях → Нижний Бестях`.
+- Нормализация городов и сокращений, включая `Н.Бестях → Нижний Бестях` и `Збк → Забайкальск`.
+- Области и республики сохраняются рядом с городами: `Вятские Поляны (Кировская область)`.
+- Габариты груза отличаются от габаритов машины; размеры вида `5.9×2.2×2.2` не принимаются за дату.
 - Защита от подмены явно указанного города другим: маршрут сверяется с исходным текстом.
 - Маскирование телефона перед отправкой в DeepSeek.
 - Preview с кнопками «Опубликовать в канал» и «Написать заново».
@@ -84,6 +86,7 @@ flowchart LR
 - Caddy — HTTPS, body limit и маршрутизация.
 - Docker Compose — `db`, `bot`, `worker`, `caddy`; `migrate` запускается отдельно.
 - Ruff, mypy и GitHub Actions CI.
+- Prometheus + Alertmanager; приватные metrics endpoints bot/worker/Caddy/PostgreSQL.
 
 ---
 
@@ -187,7 +190,7 @@ docker compose up -d --build
 cd ~/exali54 && git pull && docker compose --profile tools run --rm --build migrate && docker compose up -d --build && docker compose ps && docker compose run --rm --no-deps bot alembic current
 ```
 
-Текущая head-ревизия: `0005_retention_support`.
+Текущая head-ревизия: `0006_observability`.
 
 ---
 
@@ -317,6 +320,7 @@ docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbo
 | `inbox_dedup_keys` | Отдельное хранение webhook idempotency-ключей |
 | `route_cache` | Кэш расстояний |
 | `rate_limits` | DB-backed rate limits |
+| `retention_runs` | Аудит запусков retention |
 | `alembic_version` | Текущая ревизия схемы |
 
 На существующем сервере старые legacy-таблицы могут физически оставаться, но активный код их не использует. Физическое удаление — только отдельной миграцией после backup.
@@ -330,6 +334,57 @@ docker compose run --rm --no-deps bot alembic heads
 ```
 
 Перед миграцией делай backup PostgreSQL. Baseline-миграция `0001` не поддерживает downgrade, чтобы исключить случайное удаление данных.
+
+---
+
+## Мониторинг
+
+Метрики доступны только внутри Docker-сети:
+
+- `bot:8000/metrics`;
+- `worker:9101/metrics`;
+- `caddy:2019/metrics`;
+- `postgres-exporter:9187/metrics`.
+
+Публичный `https://exali54.ru/metrics` возвращает 404.
+
+### Запуск
+
+1. Создай отдельную read-only роль PostgreSQL:
+
+```sql
+CREATE ROLE exali54_monitor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT pg_monitor TO exali54_monitor;
+GRANT CONNECT ON DATABASE botdb TO exali54_monitor;
+```
+
+2. Задай `POSTGRES_MONITOR_USER` и `POSTGRES_MONITOR_PASSWORD` в `.env`.
+3. Создай `monitoring/secrets/webhook_url` по инструкции `monitoring/alertmanager/README.md`.
+4. Запусти профиль:
+
+```bash
+docker compose --profile monitoring up -d prometheus alertmanager postgres-exporter
+```
+
+Prometheus и Alertmanager доступны только на loopback:
+
+- `http://127.0.0.1:9090`;
+- `http://127.0.0.1:9093`.
+
+Наружу они не проксируются.
+
+### Основные метрики
+
+- webhook requests/results/latency;
+- bot readiness;
+- worker heartbeat;
+- inbox/outbox counts и oldest age;
+- publication attempts/latency;
+- MAX/DeepSeek/distance provider errors;
+- asyncpg pool;
+- retention last success/failure.
+
+Правила алертов: `monitoring/rules/exali54.yml`. Runbook: `docs/runbooks/alerts.md`. Сохранённые PromQL: `monitoring/dashboard_queries.md`.
 
 ---
 
@@ -512,6 +567,9 @@ GitHub Actions проверяет:
 - синтаксис Python;
 - webhook unit-тесты;
 - Alembic на чистой PostgreSQL дважды;
+- Compose и Caddy config;
+- Prometheus config/rules/tests через `promtool`;
+- Alertmanager config через `amtool`;
 - сборку Docker-образа;
 - импорт `main` и `worker`.
 
@@ -547,6 +605,7 @@ docker compose exec -T bot python -m unittest discover -s tests -v
 - При появлении новых CDN-доменов MAX нужно обновить `MEDIA_ALLOWED_HOSTS`.
 - Старые сохранённые черновики не переписываются автоматически — их нужно отправить заново.
 - Retention удаляет данные только из PostgreSQL; сообщения MAX, внешние uploads, логи и backup требуют отдельных политик.
+- Alertmanager требует реальный webhook URL; без него профиль мониторинга намеренно не стартует.
 - Расстояние опционально и зависит от DaData/OSRM.
 - Модерация, оплата и подписки в текущий scope не входят.
 

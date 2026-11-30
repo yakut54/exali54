@@ -1,5 +1,14 @@
 import re
 
+_DIMENSION_RE = re.compile(
+    r"\d+(?:[.,]\d+)?\s*[x×*]\s*\d+(?:[.,]\d+)?(?:\s*[x×*]\s*\d+(?:[.,]\d+)?)?",
+    re.I,
+)
+_DATE_RE = re.compile(r"(?i)\b(?:погрузка\s+от\s+|с\s*)?\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b")
+_MONTH_DATE_RE = re.compile(
+    r"(?i)\b\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\b"
+)
+
 
 def _clean(value: str) -> str:
     return " ".join(value.split())
@@ -17,12 +26,34 @@ def load_type(text: str) -> str | None:
     return next((label for label, pattern in patterns if re.search(pattern, lowered)), None)
 
 
+def normalize_cargo_date(value: str | None, context: str = "") -> str | None:
+    clean = _clean(value or "")
+    if not clean:
+        return None
+    if re.search(r"\d\s*[x×*]\s*\d", clean, re.I):
+        return None
+    key = clean.replace(",", ".").lower()
+    for dimensions in _DIMENSION_RE.findall(context):
+        numbers = re.findall(r"\d+(?:[.,]\d+)?", dimensions)
+        if key in {number.replace(",", ".") for number in numbers}:
+            return None
+    if _DATE_RE.fullmatch(clean) or _MONTH_DATE_RE.fullmatch(clean):
+        return clean
+    if clean.lower() in {"сегодня", "завтра", "послезавтра"}:
+        return clean
+    return None
+
+
 def cargo_date(text: str) -> str | None:
-    match = re.search(r"(?i)\b(?:погрузка\s+от\s+|с\s*)?\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b", text)
+    without_dimensions = _DIMENSION_RE.sub(" ", text)
+    match = _DATE_RE.search(without_dimensions)
     if match:
         value = _clean(match.group(0))
         return re.sub(r"(?i)^с\s+", "", value)
-    match = re.search(r"(?i)\b(?:сегодня|завтра|послезавтра)\b", text)
+    match = _MONTH_DATE_RE.search(without_dimensions)
+    if match:
+        return _clean(match.group(0))
+    match = re.search(r"(?i)\b(?:сегодня|завтра|послезавтра)\b", without_dimensions)
     return _clean(match.group(0)) if match else None
 
 

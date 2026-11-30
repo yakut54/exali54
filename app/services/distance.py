@@ -4,6 +4,7 @@ import httpx
 
 from config import settings
 from db import get_db_pool
+from observability import DISTANCE_RESULTS, observe_distance
 from services.cities_dict import normalize_city_name
 
 GEOCODE_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address"
@@ -24,12 +25,21 @@ async def _cached(keys: tuple[str, str]) -> tuple[int, bool] | None:
 
 
 async def _geocode(client: httpx.AsyncClient, city: str) -> tuple[float, float] | None:
-    response = await client.post(
-        GEOCODE_URL,
-        headers={"Authorization": f"Token {settings.dadata_api_key}"},
-        json={"query": city, "count": 1, "from_bound": {"value": "city"}, "to_bound": {"value": "settlement"}},
-    )
-    response.raise_for_status()
+    async with observe_distance("dadata") as observation:
+        try:
+            response = await client.post(
+                GEOCODE_URL,
+                headers={"Authorization": f"Token {settings.dadata_api_key}"},
+                json={"query": city, "count": 1, "from_bound": {"value": "city"}, "to_bound": {"value": "settlement"}},
+            )
+        except httpx.TimeoutException:
+            observation.set_outcome("timeout")
+            raise
+        except httpx.HTTPError:
+            observation.set_outcome("transport_error")
+            raise
+        observation.set_outcome("success" if response.status_code < 400 else f"http_{response.status_code}")
+        response.raise_for_status()
     data = response.json().get("suggestions") or []
     point = data[0].get("data", {}) if data else {}
     if point.get("geo_lat") is None or point.get("geo_lon") is None:
@@ -47,9 +57,11 @@ def _haversine(a: tuple[float, float], b: tuple[float, float]) -> int:
 async def get_road_distance_km(city_from: str | None, city_to: str | None) -> tuple[int, bool] | None:
     a, b = _clean(city_from), _clean(city_to)
     if not a or not b or a == b or not settings.dadata_api_key:
+        DISTANCE_RESULTS.labels("skipped").inc()
         return None
     keys = (f"{a}->{b}", f"{b}->{a}")
     if cached := await _cached(keys):
+        DISTANCE_RESULTS.labels("cache").inc()
         return cached
     first = second = None
     try:
@@ -57,15 +69,28 @@ async def get_road_distance_km(city_from: str | None, city_to: str | None) -> tu
             first, second = await _geocode(client, a), await _geocode(client, b)
             if not first or not second:
                 return None
-            response = await client.get(f"{OSRM_URL}/{first[1]},{first[0]};{second[1]},{second[0]}?overview=false")
-            response.raise_for_status()
-            distance = round(response.json()["routes"][0]["distance"] / 1000)
+            async with observe_distance("osrm") as observation:
+                try:
+                    response = await client.get(
+                        f"{OSRM_URL}/{first[1]},{first[0]};{second[1]},{second[0]}?overview=false"
+                    )
+                except httpx.TimeoutException:
+                    observation.set_outcome("timeout")
+                    raise
+                except httpx.HTTPError:
+                    observation.set_outcome("transport_error")
+                    raise
+                observation.set_outcome("success" if response.status_code < 400 else f"http_{response.status_code}")
+                response.raise_for_status()
+                distance = round(response.json()["routes"][0]["distance"] / 1000)
             result = (distance, False)
+            DISTANCE_RESULTS.labels("route").inc()
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
         try:
             if not first or not second:
                 return None
             result = (_haversine(first, second), True)
+            DISTANCE_RESULTS.labels("approx").inc()
         except (UnboundLocalError, TypeError):
             return None
     if not 1 <= result[0] <= settings.MAX_DISTANCE_KM:

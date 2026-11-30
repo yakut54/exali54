@@ -12,6 +12,8 @@ def _structured_values(parsed: ParsedChannelRequest) -> list[str]:
     values = (
         parsed.from_city,
         parsed.to_city,
+        parsed.from_region,
+        parsed.to_region,
         parsed.cargo_name,
         parsed.body_type,
         parsed.vehicle_type,

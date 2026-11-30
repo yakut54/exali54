@@ -25,8 +25,8 @@ from bot.ui.keyboards import (
     back_to_home_keyboard,
     channel_admin_keyboard,
     channel_request_preview_keyboard,
-    keep_result_menu_keyboard,
     main_menu_keyboard,
+    publication_result_keyboard,
 )
 from config import settings
 from services.admin import (
@@ -100,6 +100,12 @@ async def _main_menu_keyboard(user_id: int, max_client: MaxClient) -> Keyboard:
     return main_menu_keyboard(is_bot_admin=bot_admin, can_admin=can_admin)
 
 
+async def _publication_result_keyboard(user_id: int, max_client: MaxClient) -> Keyboard:
+    bot_admin = is_bot_admin(user_id)
+    can_admin = bot_admin or await is_channel_admin(user_id, max_client)
+    return publication_result_keyboard(is_bot_admin=bot_admin, can_admin=can_admin)
+
+
 async def _revision_is_current(user_id: int, revision: int) -> bool:
     state = await get_user_state(user_id)
     return state is not None and state.get("revision") == revision
@@ -150,9 +156,7 @@ async def _cb_admin_panel(ctx: CallbackCtx) -> None:
 
 
 async def _cb_channel_request(ctx: CallbackCtx) -> None:
-    if not is_bot_admin(ctx.user_id):
-        return
-    await set_user_state(ctx.user_id, "wait_channel_request", context={"source": "admin_menu"})
+    await set_user_state(ctx.user_id, "wait_channel_request", context={"source": "menu"})
     await ctx.fresh(_CHANNEL_REQUEST_INTRO, back_to_home_keyboard())
 
 
@@ -185,7 +189,7 @@ async def _publish_channel_request_callback(ctx: CallbackCtx, request_id: int) -
         reply = "✅ Эта заявка уже опубликована."
         if request.get("url"):
             reply += f"\n{request['url']}"
-        await ctx.fresh(reply, keep_result_menu_keyboard())
+        await ctx.fresh(reply, await _publication_result_keyboard(ctx.user_id, ctx.client))
         return
     if not settings.channel_configured or settings.MAX_CHANNEL_ID is None:
         await ctx.fresh("⚠️ Проверь MAX_CHANNEL_ID и MAX_BOT_USERNAME.", back_to_home_keyboard())
@@ -224,11 +228,11 @@ async def _publish_channel_request_callback(ctx: CallbackCtx, request_id: int) -
         reply = "✅ Эта заявка уже опубликована."
         if queued.url:
             reply += f"\n{queued.url}"
-        await ctx.fresh(reply, keep_result_menu_keyboard())
+        await ctx.fresh(reply, await _publication_result_keyboard(ctx.user_id, ctx.client))
     elif queued.status == "uncertain":
         await ctx.fresh(
             "⚠️ Результат предыдущей публикации неопределён. Повторно не отправляй — админ проверит канал.",
-            keep_result_menu_keyboard(),
+            await _publication_result_keyboard(ctx.user_id, ctx.client),
         )
     else:
         await ctx.fresh("⚠️ Публикация не удалась. Отправь заявку заново.", back_to_home_keyboard())
@@ -236,7 +240,7 @@ async def _publish_channel_request_callback(ctx: CallbackCtx, request_id: int) -
 
 async def _rewrite_channel_request_callback(ctx: CallbackCtx, request_id: int) -> None:
     if not await delete_ready_channel_request(request_id, ctx.user_id):
-        await ctx.fresh("⚠️ Эту заявку уже нельзя переписать.", keep_result_menu_keyboard())
+        await ctx.fresh("⚠️ Эту заявку уже нельзя переписать.", await _publication_result_keyboard(ctx.user_id, ctx.client))
         return
     await set_user_state(ctx.user_id, "wait_channel_request")
     await ctx.fresh("Пришли заявку заново одним сообщением.", back_to_home_keyboard())
@@ -422,7 +426,7 @@ async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
         reply = "⚠️ Результат публикации неопределён. Повторно не отправляй — админ проверит канал."
     else:
         reply = "⚠️ Публикация не удалась. Проверь логи сервера."
-    await ctx.fresh(reply, keep_result_menu_keyboard())
+    await ctx.fresh(reply, await _publication_result_keyboard(ctx.user_id, ctx.client))
 
 
 async def _route_prepared_channel_request(

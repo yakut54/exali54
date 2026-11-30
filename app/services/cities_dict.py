@@ -16,6 +16,8 @@ CITY_ALIASES = {
     "мск": "Москва",
     "спб": "Санкт-Петербург",
     "питер": "Санкт-Петербург",
+    "збк": "Забайкальск",
+    "забойкальск": "Забайкальск",
     "нск": "Новосибирск",
     "новосиб": "Новосибирск",
     "екб": "Екатеринбург",
@@ -109,6 +111,31 @@ def extract_explicit_route(text: str) -> tuple[str, str] | None:
         _CITY_CANONICAL[_norm(first.group(0))],
         _CITY_CANONICAL[_norm(second.group(0))],
     )
+
+
+_REGION_RE = re.compile(r"\(([^)]*(?:область|край|республика|автономн\w*)[^)]*)\)", re.I)
+
+
+def extract_route_regions(text: str) -> tuple[str | None, str | None]:
+    regions = [" ".join(match.group(1).split()).strip(" ,.;:") for match in _REGION_RE.finditer(text)]
+    if len(regions) == 2:
+        return regions[0], regions[1]
+    return None, None
+
+
+def extract_region_for_city(text: str, city: str | None) -> str | None:
+    if not city:
+        return None
+    names = [city] + [alias for alias, canonical in CITY_ALIASES.items() if canonical == city]
+    for name in names:
+        match = re.search(rf"{re.escape(name)}\s*\(\s*([^)]+?)\s*\)", text, re.I)
+        if match:
+            region = " ".join(match.group(1).split()).strip(" ,.;:")
+            if region and len(region) <= 120 and re.search(
+                r"область|край|республика|автономн\w*", region, re.I
+            ):
+                return region
+    return None
 
 
 def normalize_city_name(raw: str | None) -> str:

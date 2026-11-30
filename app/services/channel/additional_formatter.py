@@ -3,6 +3,14 @@ from services.channel.metrics import ChannelRequestMetrics
 from services.channel.rate_formatter import rate_lines
 
 
+def _location(city: str | None, region: str | None = None) -> str:
+    if not city:
+        return ""
+    if region and region.lower() not in city.lower():
+        return f"{city} ({region})"
+    return city
+
+
 def _safe(value: str, limit: int = 500) -> str:
     clean = " ".join(value.split())
     for char in ("\\", "*", "_", "~", "`", "[", "]", "+", ">"):
@@ -15,13 +23,17 @@ def _item_lines(item: ChannelRequestItem, metrics: ChannelRequestMetrics, index:
     lines = [f"**➕ {title} {index}**", ""]
     if item.type == "transport":
         if item.from_city:
-            lines.append(f"📍 Находится: {_safe(item.from_city)}")
+            lines.append(f"📍 Находится: {_safe(_location(item.from_city, item.from_region))}")
         if item.to_city:
-            lines.append(f"➡️ Готов ехать: {_safe(item.to_city)}")
+            lines.append(f"➡️ Готов ехать: {_safe(_location(item.to_city, item.to_region))}")
     else:
-        route = " → ".join(city for city in (item.from_city, item.to_city) if city)
+        route = " → ".join(
+            _safe(_location(city, region))
+            for city, region in ((item.from_city, item.from_region), (item.to_city, item.to_region))
+            if city
+        )
         if route:
-            lines.append(f"📍 Маршрут: {_safe(route)}")
+            lines.append(f"📍 Маршрут: {route}")
     if metrics.distance_km:
         approx = "≈ " if metrics.is_distance_approx else ""
         lines.append(f"🛣 Расстояние: **{approx}{metrics.distance_km} км**")
@@ -34,7 +46,8 @@ def _item_lines(item: ChannelRequestItem, metrics: ChannelRequestMetrics, index:
     if item.body_type:
         lines.append(f"📐 Кузов: {_safe(item.body_type)}")
     if item.vehicle_dimensions:
-        lines.append(f"📏 Габариты: {_safe(item.vehicle_dimensions)}")
+        label = "Габариты груза" if item.type == "cargo" else "Габариты"
+        lines.append(f"📏 {label}: {_safe(item.vehicle_dimensions)}")
     if item.cargo_date:
         lines.append(f"📅 Дата: {_safe(item.cargo_date)}")
     if item.load_type:

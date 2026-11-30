@@ -1,5 +1,6 @@
 from config import settings
 from db import get_db_pool
+from observability import PUBLICATION_ENQUEUE
 from services.channel.outbox_store import (
     OutboxStateError,
     QueuedPublication,
@@ -37,14 +38,19 @@ async def enqueue_channel_request_publication(
             request_id,
         )
         if existing:
+            PUBLICATION_ENQUEUE.labels(request["type"], "duplicate").inc()
             return _required_result(dict(existing))
         if request["status"] == "published":
+            PUBLICATION_ENQUEUE.labels(request["type"], "duplicate").inc()
             return QueuedPublication(None, "published", request["channel_mid"], request["url"])
         if request["status"] in ("publishing", "failed"):
+            PUBLICATION_ENQUEUE.labels(request["type"], "blocked").inc()
             return QueuedPublication(None, "uncertain")
         if request["status"] != "ready":
+            PUBLICATION_ENQUEUE.labels(request["type"], "blocked").inc()
             return None
         if await pending_publication_count(conn, user_id) >= settings.MAX_PENDING_PUBLICATIONS:
+            PUBLICATION_ENQUEUE.labels(request["type"], "blocked").inc()
             raise OutboxStateError("Too many pending publications")
         row = await conn.fetchrow(
             """
@@ -65,6 +71,7 @@ async def enqueue_channel_request_publication(
             "UPDATE channel_requests SET status = 'publishing', updated_at = NOW() WHERE id = $1",
             request_id,
         )
+        PUBLICATION_ENQUEUE.labels(request["type"], "created").inc()
     return _required_result(dict(row))
 
 
@@ -85,8 +92,10 @@ async def enqueue_admin_publication(
             idempotency_key,
         )
         if existing:
+            PUBLICATION_ENQUEUE.labels("admin", "duplicate").inc()
             return _required_result(dict(existing))
         if await pending_publication_count(conn, admin_user_id) >= settings.MAX_PENDING_PUBLICATIONS:
+            PUBLICATION_ENQUEUE.labels("admin", "blocked").inc()
             raise OutboxStateError("Too many pending publications")
         if expected_revision is not None:
             state = await conn.fetchrow(
@@ -94,6 +103,7 @@ async def enqueue_admin_publication(
                 admin_user_id,
             )
             if state is None or state["revision"] != expected_revision:
+                PUBLICATION_ENQUEUE.labels("admin", "blocked").inc()
                 raise OutboxStateError("Admin dialog changed while the post was being prepared")
         row = await conn.fetchrow(
             """
@@ -109,11 +119,13 @@ async def enqueue_admin_publication(
             payload,
         )
         if row is None:
+            PUBLICATION_ENQUEUE.labels("admin", "duplicate").inc()
             existing = await conn.fetchrow(
                 "SELECT * FROM channel_publication_outbox WHERE idempotency_key = $1",
                 idempotency_key,
             )
             return _required_result(dict(existing))
+        PUBLICATION_ENQUEUE.labels("admin", "created").inc()
         if expected_revision is not None:
             await conn.execute(
                 """

@@ -23,6 +23,8 @@ class ChannelRequestItem:
     load_type: str | None = None
     vehicle_requirements: str | None = None
     vehicle_dimensions: str | None = None
+    from_region: str | None = None
+    to_region: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,3 +52,5 @@ class ParsedChannelRequest:
     additional_routes: str | None = None
     contact_name: str | None = None
     additional_items: tuple[ChannelRequestItem, ...] = ()
+    from_region: str | None = None
+    to_region: str | None = None

@@ -8,6 +8,7 @@ from bot.transport.documents import download_file as download_document
 from bot.transport.documents import validate_media_url
 from bot.transport.errors import MaxApiError
 from config import settings
+from observability import observe_max
 
 logger = logging.getLogger("max-bot.client")
 
@@ -76,11 +77,13 @@ class MaxClient:
 
         if chat_id is not None and settings.MAX_CHANNEL_ID is not None and chat_id == settings.MAX_CHANNEL_ID:
             await self._wait_channel_rate_limit()
-        response = await self._client.post(
-            "/messages",
-            params=params,
-            json=self._build_body(text, buttons, attachments),
-        )
+        async with observe_max("send_message") as observation:
+            response = await self._client.post(
+                "/messages",
+                params=params,
+                json=self._build_body(text, buttons, attachments),
+            )
+            observation.set_status(response.status_code)
         if response.is_error:
             try:
                 error_data = response.json()
@@ -112,9 +115,11 @@ class MaxClient:
         return data
 
     async def edit_message(self, message_id: str, text: str, buttons: list[list[dict]] | None = None) -> dict:
-        response = await self._client.put(
-            "/messages", params={"message_id": message_id}, json=self._build_body(text, buttons)
-        )
+        async with observe_max("edit_message") as observation:
+            response = await self._client.put(
+                "/messages", params={"message_id": message_id}, json=self._build_body(text, buttons)
+            )
+            observation.set_status(response.status_code)
         if response.is_error:
             logger.warning("MAX PUT /messages failed (%s)", response.status_code)
             return {}
@@ -127,9 +132,11 @@ class MaxClient:
     async def answer_callback(self, callback_id: str, notification: str | None = None) -> dict:
         if not notification:
             return {}
-        response = await self._client.post(
-            "/answers", params={"callback_id": callback_id}, json={"notification": notification}
-        )
+        async with observe_max("answer_callback") as observation:
+            response = await self._client.post(
+                "/answers", params={"callback_id": callback_id}, json={"notification": notification}
+            )
+            observation.set_status(response.status_code)
         if response.is_error:
             logger.warning("MAX /answers failed (%s)", response.status_code)
             return {}
@@ -139,7 +146,9 @@ class MaxClient:
         commands = [
             {"name": "start", "description": "🏠 Главное меню"},
         ]
-        response = await self._client.patch("/me/commands", json={"commands": commands})
+        async with observe_max("set_commands") as observation:
+            response = await self._client.patch("/me/commands", json={"commands": commands})
+            observation.set_status(response.status_code)
         if response.is_error:
             logger.warning("MAX PATCH /me/commands failed (%s)", response.status_code)
             return {}
@@ -149,7 +158,9 @@ class MaxClient:
         if len(secret) < 32:
             raise ValueError("Webhook secret must contain at least 32 characters")
         body: dict = {"url": url, "update_types": UPDATE_TYPES, "secret": secret}
-        response = await self._client.post("/subscriptions", json=body)
+        async with observe_max("set_webhook") as observation:
+            response = await self._client.post("/subscriptions", json=body)
+            observation.set_status(response.status_code)
         response.raise_for_status()
         data = response.json()
         if isinstance(data, dict) and data.get("success") is False:
@@ -157,13 +168,17 @@ class MaxClient:
         return data
 
     async def get_subscriptions(self) -> list[dict]:
-        response = await self._client.get("/subscriptions")
+        async with observe_max("get_subscriptions") as observation:
+            response = await self._client.get("/subscriptions")
+            observation.set_status(response.status_code)
         response.raise_for_status()
         data = response.json()
         return (data.get("subscriptions") if isinstance(data, dict) else None) or []
 
     async def get_channel_admins(self, chat_id: int) -> list[dict]:
-        response = await self._client.get(f"/chats/{chat_id}/members/admins")
+        async with observe_max("get_channel_admins") as observation:
+            response = await self._client.get(f"/chats/{chat_id}/members/admins")
+            observation.set_status(response.status_code)
         response.raise_for_status()
         data = response.json()
         members = data.get("members") if isinstance(data, dict) else None
@@ -176,7 +191,9 @@ class MaxClient:
         ]
 
     async def delete_subscription(self, url: str) -> dict:
-        response = await self._client.delete("/subscriptions", params={"url": url})
+        async with observe_max("delete_subscription") as observation:
+            response = await self._client.delete("/subscriptions", params={"url": url})
+            observation.set_status(response.status_code)
         response.raise_for_status()
         return response.json()
 
@@ -186,7 +203,9 @@ class MaxClient:
                 await self.delete_subscription(old_url)
         result = await self.set_webhook(url, secret)
         await self.set_commands()
-        me = await self._client.get("/me")
+        async with observe_max("get_me") as observation:
+            me = await self._client.get("/me")
+            observation.set_status(me.status_code)
         if (
             me.is_success
             and isinstance((data := me.json()), dict)
@@ -197,26 +216,30 @@ class MaxClient:
         return result
 
     async def upload_image(self, image_bytes: bytes, filename: str = "image.jpg") -> dict:
-        upload = await self._client.post("/uploads", params={"type": "image"})
-        upload.raise_for_status()
-        upload_url = upload.json().get("url")
-        if not isinstance(upload_url, str) or not upload_url:
-            raise RuntimeError("MAX upload response does not contain url")
-        validate_media_url(upload_url)
-        content_type = mimetypes.guess_type(filename)[0] or "image/jpeg"
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as upload_client:
-            uploaded = await upload_client.post(
-                upload_url,
-                files={"data": (filename, image_bytes, content_type)},
-            )
-        uploaded.raise_for_status()
-        payload = uploaded.json()
+        async with observe_max("upload_image") as observation:
+            upload = await self._client.post("/uploads", params={"type": "image"})
+            observation.set_status(upload.status_code)
+            upload.raise_for_status()
+            upload_url = upload.json().get("url")
+            if not isinstance(upload_url, str) or not upload_url:
+                raise RuntimeError("MAX upload response does not contain url")
+            validate_media_url(upload_url)
+            content_type = mimetypes.guess_type(filename)[0] or "image/jpeg"
+            async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as upload_client:
+                uploaded = await upload_client.post(
+                    upload_url,
+                    files={"data": (filename, image_bytes, content_type)},
+                )
+            observation.set_status(uploaded.status_code)
+            uploaded.raise_for_status()
+            payload = uploaded.json()
         if not isinstance(payload, dict):
             raise RuntimeError("MAX image upload returned an invalid payload")
         return payload
 
     async def download_file(self, url: str) -> bytes:
-        return await download_document(url)
+        async with observe_max("download_file"):
+            return await download_document(url)
 
     async def aclose(self) -> None:
         await self._client.aclose()

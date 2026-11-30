@@ -1,0 +1,32 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: ops-warning
+  group_by: [alertname, job]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: ops-critical
+      matchers:
+        - severity="critical"
+      repeat_interval: 1h
+
+receivers:
+  - name: ops-critical
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/webhook_url
+        send_resolved: true
+  - name: ops-warning
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/webhook_url
+        send_resolved: true
+
+inhibit_rules:
+  - source_matchers:
+      - alertname="TargetDown"
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: [job]

@@ -1,3 +1,19 @@
+{
+	admin off
+	metrics
+}
+
+:2019 {
+	bind 0.0.0.0
+	@metrics path /metrics
+	handle @metrics {
+		metrics
+	}
+	handle {
+		respond 404
+	}
+}
+
 exali54.ru {
 	request_body {
 		max_size 128KB

@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     RETENTION_USER_DELETE_DAYS: int = 365
     RETENTION_ROUTE_CACHE_DELETE_DAYS: int = 30
     RETENTION_CHANNEL_ADMIN_DELETE_DAYS: int = 1
+    WORKER_METRICS_PORT: int = 9101
 
     @field_validator("MAX_CHANNEL_ID", mode="before")
     @classmethod
