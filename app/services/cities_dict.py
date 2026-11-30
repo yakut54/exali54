@@ -11,11 +11,6 @@ def _norm(value: str) -> str:
 
 
 CITY_NORM_MAP = {_norm(city): city for city in ALL_CITIES}
-CITY_STEMS = {
-    re.sub(r"[^а-я]", "", city.lower().replace("ё", "е"))[:6]
-    for city in ALL_CITIES
-    if len(re.sub(r"[^а-я]", "", city.lower())) >= 6
-}
 
 CITY_ALIASES = {
     "мск": "Москва",
@@ -82,25 +77,6 @@ CITY_ALIASES = {
     "влгд": "Волгодонск",
     "алмата": "Алматы",
 }
-CITY_ALIAS_MAP = CITY_ALIASES
-
-
-def _known_matches(text: str) -> list[tuple[int, int]]:
-    value = _norm(text)
-    patterns = list(CITY_ALIAS_MAP) + sorted(CITY_NORM_MAP, key=len, reverse=True)
-    spans = [m.span() for word in patterns for m in re.finditer(rf"(?<![а-я]){re.escape(word)}(?![а-я])", value)]
-    spans += [m.span() for stem in CITY_STEMS for m in re.finditer(rf"(?<![а-я]){re.escape(stem)}[а-я-]*", value)]
-    result = []
-    for span in sorted(spans, key=lambda item: (item[0], -(item[1] - item[0]))):
-        if not any(span[0] < end and start < span[1] for start, end in result):
-            result.append(span)
-    return result
-
-
-def has_known_cities(text: str) -> bool:
-    return len(_known_matches(text)) >= 2
-
-
 def normalize_city_name(raw: str | None) -> str:
     value = " ".join((raw or "").strip().split()).strip(" ,.;:")
     key = _norm(value)

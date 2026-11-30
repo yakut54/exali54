@@ -30,3 +30,6 @@ node_modules/
 dist/
 
 .ssh/
+
+# Локальные планы и заметки
+/PLAN_1.txt

@@ -10,7 +10,7 @@ from config import settings
 from db import get_db_pool
 
 from services.channel.publisher import publish_admin_post
-from services.orders import clear_user_state, get_user_state, set_user_state
+from services.states import clear_user_state, get_user_state, set_user_state
 
 logger = logging.getLogger("max-bot.admin")
 

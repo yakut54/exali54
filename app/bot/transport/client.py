@@ -6,7 +6,6 @@ import httpx
 from config import settings
 
 from bot.transport.documents import download_file as download_document
-from bot.transport.documents import send_document as send_file
 
 logger = logging.getLogger("max-bot.client")
 
@@ -188,11 +187,6 @@ class MaxClient:
 
     async def download_file(self, url: str) -> bytes:
         return await download_document(url)
-
-    async def send_document(
-        self, chat_id: int, filename: str, file_bytes: bytes, caption: str = "", buttons: list[list[dict]] | None = None
-    ) -> dict:
-        return await send_file(self._client, chat_id, filename, file_bytes, caption, buttons)
 
     async def aclose(self) -> None:
         await self._client.aclose()

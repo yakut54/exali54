@@ -1,14 +1,3 @@
-TAX_SHORT_NAMES: dict[str, str] = {
-    "osno_22": "ОСНО 22%",
-    "usn_22_nds": "УСН + НДС 22%",
-    "usn_5_nds": "УСН + НДС 5%",
-    "usn_7_nds": "УСН + НДС 7%",
-    "usn_6": "УСН 6% • Рейс",
-    "usn_6_agent": "УСН 6% • Агент",
-    "usn_15": "УСН 15%",
-}
-
-
 def main_menu_keyboard(is_bot_admin: bool = False, can_admin: bool = False) -> list[list[dict]]:
     rows: list[list[dict]] = []
     if is_bot_admin:
@@ -36,75 +25,12 @@ def main_menu_keyboard(is_bot_admin: bool = False, can_admin: bool = False) -> l
     return rows
 
 
-def tax_modes_keyboard(current_mode: str) -> list[list[dict]]:
-    def btn(code: str) -> dict:
-        is_active = code == current_mode
-        mark = "✅ " if is_active else ""
-        return {
-            "type": "callback",
-            "text": f"{mark}{TAX_SHORT_NAMES[code]}",
-            "payload": f"tax:{code}",
-            "intent": "positive" if is_active else "default",
-        }
-
-    return [
-        [btn("osno_22"), btn("usn_22_nds")],
-        [btn("usn_5_nds"), btn("usn_7_nds")],
-        [btn("usn_6"), btn("usn_6_agent")],
-        [btn("usn_15"), {"type": "callback", "text": "← Назад", "payload": "screen:home", "intent": "default"}],
-    ]
-
-
 def back_to_home_keyboard() -> list[list[dict]]:
     return [[{"type": "callback", "text": "← В меню", "payload": "screen:home", "intent": "default"}]]
 
 
 def keep_result_menu_keyboard() -> list[list[dict]]:
     return [[{"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"}]]
-
-
-def calc_result_keyboard(order_id: int) -> list[list[dict]]:
-    return [
-        [
-            {
-                "type": "callback",
-                "text": "✏️ Другая ставка перевозчика",
-                "payload": f"calc:recalc:{order_id}",
-                "intent": "default",
-            }
-        ],
-        [
-            {
-                "type": "callback",
-                "text": "📋 Пост для поиска машины",
-                "payload": f"calc:post:{order_id}",
-                "intent": "default",
-            }
-        ],
-        [{"type": "callback", "text": "← В меню", "payload": "screen:home_new", "intent": "default"}],
-    ]
-
-
-def ttn_driver_keyboard() -> list[list[dict]]:
-    return [
-        [{"type": "callback", "text": "✅ Готово (отправить PDF логисту)", "payload": "ttn:done", "intent": "positive"}]
-    ]
-
-
-def ttn_bad_photo_keyboard(has_pages: bool = False) -> list[list[dict]]:
-    rows = [[{"type": "callback", "text": "⚠️ Всё равно приложить", "payload": "ttn:force_last", "intent": "default"}]]
-    if has_pages:
-        rows.append(
-            [
-                {
-                    "type": "callback",
-                    "text": "✅ Готово (отправить PDF логисту)",
-                    "payload": "ttn:done",
-                    "intent": "positive",
-                }
-            ]
-        )
-    return rows
 
 
 def admin_keyboard() -> list[list[dict]]:

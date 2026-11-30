@@ -55,7 +55,7 @@ from services.channel.store import (
     record_channel_post,
 )
 from services.channel.validation import normalize_phone
-from services.orders import clear_user_state, get_user_state, set_user_state
+from services.states import clear_user_state, get_user_state, set_user_state
 from services.users import get_or_create_user
 
 Keyboard = list[list[dict]]

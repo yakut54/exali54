@@ -124,9 +124,5 @@ async def is_channel_admin(user_id: int, max_client: MaxClient) -> bool:
         return False
 
 
-async def can_access_admin_panel(user_id: int, max_client: MaxClient) -> bool:
-    return await is_channel_admin(user_id, max_client)
-
-
 async def can_publish_channel_posts(user_id: int, max_client: MaxClient) -> bool:
     return await is_channel_admin(user_id, max_client)
