@@ -1,10 +1,14 @@
 import asyncio
 import io
 import warnings
+from typing import TYPE_CHECKING
 
 from PIL import Image, ImageOps
 
 from config import settings
+
+if TYPE_CHECKING:
+    from bot.transport.client import MaxClient
 
 
 class MediaValidationError(RuntimeError):
@@ -50,3 +54,18 @@ def _prepare_image(image_bytes: bytes, index: int) -> tuple[bytes, str]:
 
 async def prepare_image(image_bytes: bytes, index: int) -> tuple[bytes, str]:
     return await asyncio.to_thread(_prepare_image, image_bytes, index)
+
+
+async def upload_images(image_urls: list[str], max_client: "MaxClient") -> list[dict]:
+    validate_image_urls(image_urls)
+    attachments: list[dict] = []
+    total_bytes = 0
+    for index, url in enumerate(image_urls, start=1):
+        image_bytes = await max_client.download_file(url)
+        total_bytes += len(image_bytes)
+        if total_bytes > settings.MEDIA_MAX_TOTAL_BYTES:
+            raise MediaValidationError("Total image size is too large")
+        normalized, filename = await prepare_image(image_bytes, index)
+        payload = await max_client.upload_image(normalized, filename)
+        attachments.append({"type": "image", "payload": payload})
+    return attachments

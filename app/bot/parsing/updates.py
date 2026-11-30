@@ -81,11 +81,14 @@ async def send_fresh_menu(
     buttons: list[list[dict]],
     max_client: MaxClient,
     direct_uid: int | None = None,
+    attachments: list[dict] | None = None,
 ) -> str | None:
     st = await get_user_state(user_id)
     if st and (old_mid := st.get("last_mid")) and (old_txt := st.get("last_text")):
         asyncio.create_task(max_client.edit_message(old_mid, old_txt, buttons=[]))
-    resp = await max_client.send_message(chat_id, text, buttons=buttons, user_id=direct_uid)
+    resp = await max_client.send_message(
+        chat_id, text, buttons=buttons, user_id=direct_uid, attachments=attachments
+    )
     new_mid = ((resp.get("message") or {}).get("body") or {}).get("mid") if isinstance(resp, dict) else None
     if isinstance(new_mid, str) and new_mid:
         await save_last_mid(user_id, new_mid, text)
@@ -94,12 +97,18 @@ async def send_fresh_menu(
 
 
 async def edit_or_send(
-    chat_id: int, user_id: int, mid: str | None, text: str, buttons: list[list[dict]], max_client: MaxClient
+    chat_id: int,
+    user_id: int,
+    mid: str | None,
+    text: str,
+    buttons: list[list[dict]],
+    max_client: MaxClient,
+    attachments: list[dict] | None = None,
 ) -> None:
-    if mid and await max_client.edit_message(mid, text, buttons=buttons):
+    if mid and await max_client.edit_message(mid, text, buttons=buttons, attachments=attachments):
         await save_last_mid(user_id, mid, text)
         return
-    await send_fresh_menu(chat_id, user_id, text, buttons, max_client)
+    await send_fresh_menu(chat_id, user_id, text, buttons, max_client, attachments=attachments)
 
 
 _IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".bmp", ".heic")

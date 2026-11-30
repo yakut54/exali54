@@ -32,6 +32,7 @@ class MaxClient:
             timeout=30.0,
         )
         self.bot_username: str = settings.MAX_BOT_USERNAME
+        self.bot_user_id: int | None = None
         self._channel_send_lock = asyncio.Lock()
         self._last_channel_send: float | None = None
 
@@ -114,10 +115,18 @@ class MaxClient:
             raise MaxApiError("MAX rejected message publication", status_code=response.status_code, ambiguous=True)
         return data
 
-    async def edit_message(self, message_id: str, text: str, buttons: list[list[dict]] | None = None) -> dict:
+    async def edit_message(
+        self,
+        message_id: str,
+        text: str,
+        buttons: list[list[dict]] | None = None,
+        attachments: list[dict] | None = None,
+    ) -> dict:
         async with observe_max("edit_message") as observation:
             response = await self._client.put(
-                "/messages", params={"message_id": message_id}, json=self._build_body(text, buttons)
+                "/messages",
+                params={"message_id": message_id},
+                json=self._build_body(text, buttons, attachments),
             )
             observation.set_status(response.status_code)
         if response.is_error:
@@ -127,6 +136,114 @@ class MaxClient:
         if isinstance(data, dict) and data.get("success") is False:
             logger.warning("MAX PUT /messages rejected")
             return {}
+        return data
+
+    async def edit_publication(
+        self,
+        message_id: str,
+        text: str,
+        buttons: list[list[dict]],
+        attachments: list[dict],
+    ) -> dict:
+        await self._wait_channel_rate_limit()
+        async with observe_max("edit_message") as observation:
+            response = await self._client.put(
+                "/messages",
+                params={"message_id": message_id},
+                json=self._build_body(text, buttons, attachments),
+            )
+            observation.set_status(response.status_code)
+        if response.is_error:
+            data = self._error_payload(response)
+            try:
+                retry_after = int(response.headers.get("Retry-After", ""))
+            except ValueError:
+                retry_after = None
+            raise MaxApiError(
+                "MAX rejected publication edit",
+                status_code=response.status_code,
+                code=data.get("code"),
+                retryable=response.status_code == 429 or data.get("code") == "attachment.not.ready",
+                ambiguous=response.status_code in (408, 409) or response.status_code >= 500,
+                retry_after=retry_after,
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise MaxApiError("MAX returned invalid JSON", status_code=response.status_code, ambiguous=True) from exc
+        if not isinstance(data, dict) or data.get("success") is not True:
+            raise MaxApiError(
+                "MAX rejected publication edit",
+                status_code=response.status_code,
+                code=data.get("code") if isinstance(data, dict) else None,
+                ambiguous=True,
+            )
+        return data
+
+    @staticmethod
+    def _error_payload(response: httpx.Response) -> dict:
+        try:
+            data = response.json()
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    async def delete_message(self, message_id: str) -> dict:
+        await self._wait_channel_rate_limit()
+        async with observe_max("delete_message") as observation:
+            response = await self._client.delete("/messages", params={"message_id": message_id})
+            observation.set_status(response.status_code)
+        if response.is_error:
+            data = self._error_payload(response)
+            try:
+                retry_after = int(response.headers.get("Retry-After", ""))
+            except ValueError:
+                retry_after = None
+            raise MaxApiError(
+                "MAX rejected message deletion",
+                status_code=response.status_code,
+                code=data.get("code"),
+                retryable=response.status_code == 429,
+                ambiguous=response.status_code in (408, 409) or response.status_code >= 500,
+                retry_after=retry_after,
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise MaxApiError("MAX returned invalid JSON", status_code=response.status_code, ambiguous=True) from exc
+        if not isinstance(data, dict) or data.get("success") is not True:
+            raise MaxApiError(
+                "MAX rejected message deletion",
+                status_code=response.status_code,
+                code=data.get("code") if isinstance(data, dict) else None,
+                ambiguous=True,
+            )
+        return data
+
+    async def get_message(self, message_id: str) -> dict:
+        async with observe_max("get_message") as observation:
+            response = await self._client.get(f"/messages/{message_id}")
+            observation.set_status(response.status_code)
+        if response.is_error:
+            data = self._error_payload(response)
+            try:
+                retry_after = int(response.headers.get("Retry-After", ""))
+            except ValueError:
+                retry_after = None
+            raise MaxApiError(
+                "MAX could not return message",
+                status_code=response.status_code,
+                code=data.get("code"),
+                retryable=response.status_code == 429,
+                ambiguous=response.status_code in (408, 409) or response.status_code >= 500,
+                retry_after=retry_after,
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise MaxApiError("MAX returned invalid JSON", status_code=response.status_code, ambiguous=True) from exc
+        if not isinstance(data, dict):
+            raise MaxApiError("MAX returned an invalid message", status_code=response.status_code, ambiguous=True)
         return data
 
     async def answer_callback(self, callback_id: str, notification: str | None = None) -> dict:
@@ -197,22 +314,30 @@ class MaxClient:
         response.raise_for_status()
         return response.json()
 
+    async def get_me(self) -> dict:
+        async with observe_max("get_me") as observation:
+            response = await self._client.get("/me")
+            observation.set_status(response.status_code)
+        if response.is_error:
+            response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise MaxApiError("MAX returned invalid bot info", status_code=response.status_code, ambiguous=True)
+        user_id = data.get("user_id")
+        if isinstance(user_id, int):
+            self.bot_user_id = user_id
+        username = data.get("username")
+        if isinstance(username, str) and not settings.MAX_BOT_USERNAME:
+            self.bot_username = username
+        return data
+
     async def ensure_webhook(self, url: str, secret: str) -> dict:
         for sub in await self.get_subscriptions():
             if isinstance(sub, dict) and (old_url := sub.get("url")):
                 await self.delete_subscription(old_url)
         result = await self.set_webhook(url, secret)
         await self.set_commands()
-        async with observe_max("get_me") as observation:
-            me = await self._client.get("/me")
-            observation.set_status(me.status_code)
-        if (
-            me.is_success
-            and isinstance((data := me.json()), dict)
-            and isinstance(data.get("username"), str)
-            and not settings.MAX_BOT_USERNAME
-        ):
-            self.bot_username = data["username"]
+        await self.get_me()
         return result
 
     async def upload_image(self, image_bytes: bytes, filename: str = "image.jpg") -> dict:

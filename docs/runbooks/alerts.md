@@ -34,9 +34,11 @@
 
 1. **Не переводить в pending и не повторять публикацию.**
 2. Проверить канал MAX вручную.
-3. Если пост есть, записать `mid/url` и выполнить `resolve-sent`.
-4. Если поста точно нет, выполнить `resolve-absent`, затем при необходимости `retry`.
-5. Если установить наличие нельзя, оставить `uncertain` и эскалировать.
+3. Определить `operation`: `publish`, `edit` или `delete`.
+4. Для `publish`: если пост есть, записать `mid/url` и выполнить `resolve-sent`; если поста точно нет — `resolve-absent`, затем при необходимости `retry`.
+5. Для `edit`/`delete`: выполнить `reconcile <outbox_id>`. Он проверит `GET /messages/{target_mid}` и повторит идемпотентный `PUT`/`DELETE`.
+6. Если `reconcile` оставил `uncertain` (404 или ошибка MAX), проверить канал вручную и подтвердить отсутствие через `resolve-absent`. Если установить наличие нельзя, оставить `uncertain` и эскалировать.
+7. `resolve-sent` для `edit`/`delete` запрещён: он предназначен только для `publish`.
 
 ## OutboxSendingStuck
 

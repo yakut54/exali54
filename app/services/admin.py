@@ -11,7 +11,7 @@ from services.channel.outbox_store import (
     publication_result,
 )
 from services.channel.publisher import ChannelConfigurationError, channel_request_keyboard_for
-from services.media import MediaValidationError, prepare_image, validate_image_urls
+from services.media import MediaValidationError, upload_images, validate_image_urls
 from services.states import set_user_state
 
 logger = logging.getLogger("max-bot.admin")
@@ -49,16 +49,7 @@ async def queue_admin_channel_post(
         return result
 
     buttons = channel_request_keyboard_for(max_client)
-    attachments: list[dict] = []
-    total_bytes = 0
-    for index, url in enumerate(image_urls, start=1):
-        image_bytes = await max_client.download_file(url)
-        total_bytes += len(image_bytes)
-        if total_bytes > settings.MEDIA_MAX_TOTAL_BYTES:
-            raise MediaValidationError("Total image size is too large")
-        normalized, filename = await prepare_image(image_bytes, index)
-        payload = await max_client.upload_image(normalized, filename)
-        attachments.append({"type": "image", "payload": payload})
+    attachments = await upload_images(image_urls, max_client)
 
     try:
         return await enqueue_admin_publication(

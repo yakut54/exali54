@@ -1,3 +1,4 @@
+import json
 import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal
@@ -64,15 +65,31 @@ def _parsed_from_dict(data: dict) -> ParsedChannelRequest | None:
         return None
 
 
-def request_context(raw_text: str, parsed: ParsedChannelRequest) -> dict:
-    return {"raw_text": raw_text, "parsed": _parsed_to_dict(parsed)}
+def request_context(raw_text: str, parsed: ParsedChannelRequest, attachments: list[dict] | None = None) -> dict:
+    return {"raw_text": raw_text, "parsed": _parsed_to_dict(parsed), "attachments": attachments or []}
 
 
-def parsed_from_context(context: dict | None) -> tuple[str | None, ParsedChannelRequest | None]:
-    if not isinstance(context, dict):
+def _context_dict(context: dict | str | None) -> dict | None:
+    if isinstance(context, str):
+        try:
+            context = json.loads(context)
+        except (ValueError, TypeError):
+            return None
+    return context if isinstance(context, dict) else None
+
+
+def attachments_from_context(context: dict | str | None) -> list[dict]:
+    data = _context_dict(context)
+    attachments = data.get("attachments") if data else None
+    return attachments if isinstance(attachments, list) else []
+
+
+def parsed_from_context(context: dict | str | None) -> tuple[str | None, ParsedChannelRequest | None]:
+    data = _context_dict(context)
+    if data is None:
         return None, None
-    raw_text = context.get("raw_text") if isinstance(context.get("raw_text"), str) else None
-    parsed_data = context.get("parsed")
+    raw_text = data.get("raw_text") if isinstance(data.get("raw_text"), str) else None
+    parsed_data = data.get("parsed")
     parsed = _parsed_from_dict(parsed_data) if isinstance(parsed_data, dict) else None
     return raw_text, parsed
 

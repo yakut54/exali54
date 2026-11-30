@@ -1,5 +1,3 @@
-import json
-
 from db import get_db_pool
 
 
@@ -10,7 +8,6 @@ async def set_user_state(
     context: dict | None = None,
 ) -> int:
     pool = get_db_pool()
-    context_json = json.dumps(context or {}, ensure_ascii=False)
     async with pool.acquire() as conn:
         revision = await conn.fetchval(
             """
@@ -27,7 +24,7 @@ async def set_user_state(
             user_id,
             state,
             channel_request_id,
-            context_json,
+            context or {},
         )
     return int(revision)
 

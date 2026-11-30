@@ -40,7 +40,8 @@ GitHub Actions проверяет:
 - retention dry-run/apply, backup gate, dedup, FK guards и `expire-fsm`;
 - bot/worker metrics endpoints, DB gauges и retention audit metrics;
 - регионы/республики, габариты груза и защита дат от dimensions;
-- ролевая навигация после публикации.
+- ролевая навигация после публикации;
+- durable draft, фото в preview, «Мои заявки», publish/edit/delete outbox.
 
 ## Ручная приёмка
 

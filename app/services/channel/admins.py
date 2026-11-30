@@ -126,3 +126,41 @@ async def is_channel_admin(user_id: int, max_client: MaxClient) -> bool:
 
 async def can_publish_channel_posts(user_id: int, max_client: MaxClient) -> bool:
     return await is_channel_admin(user_id, max_client)
+
+
+async def bot_channel_permissions(max_client: MaxClient) -> set[str]:
+    if not settings.channel_configured or settings.MAX_CHANNEL_ID is None:
+        return set()
+    try:
+        if max_client.bot_user_id is None:
+            await max_client.get_me()
+        if max_client.bot_user_id is None or not await refresh_channel_admins(max_client):
+            return set()
+        async with get_db_pool().acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT permissions FROM channel_admins
+                WHERE channel_chat_id = $1 AND user_id = $2 AND expires_at > NOW()
+                """,
+                settings.MAX_CHANNEL_ID,
+                max_client.bot_user_id,
+            )
+        if row is None or not isinstance(row["permissions"], list):
+            return set()
+        permissions = {item for item in row["permissions"] if isinstance(item, str)}
+        if "edit_message" in permissions:
+            permissions.add("edit")
+        if "delete_message" in permissions:
+            permissions.add("delete")
+        return permissions
+    except Exception:
+        logger.exception("Bot channel permission check failed")
+        return set()
+
+
+async def can_bot_edit_channel_posts(max_client: MaxClient) -> bool:
+    return "edit" in await bot_channel_permissions(max_client)
+
+
+async def can_bot_delete_channel_posts(max_client: MaxClient) -> bool:
+    return "delete" in await bot_channel_permissions(max_client)

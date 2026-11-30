@@ -23,8 +23,9 @@ async def enqueue_channel_request_publication(
     channel_chat_id: int,
     text: str,
     buttons: list[list[dict]],
+    attachments: list[dict] | None = None,
 ) -> QueuedPublication | None:
-    payload = {"text": text, "attachments": [], "buttons": buttons}
+    payload = {"text": text, "attachments": attachments or [], "buttons": buttons}
     async with get_db_pool().acquire() as conn, conn.transaction():
         request = await conn.fetchrow(
             "SELECT * FROM channel_requests WHERE id = $1 AND user_id = $2 FOR UPDATE",
@@ -34,7 +35,8 @@ async def enqueue_channel_request_publication(
         if request is None:
             return None
         existing = await conn.fetchrow(
-            "SELECT * FROM channel_publication_outbox WHERE request_id = $1",
+            "SELECT * FROM channel_publication_outbox WHERE request_id = $1 "
+            "AND operation = 'publish' AND status IN ('pending','sending','sent','uncertain')",
             request_id,
         )
         if existing:
@@ -43,10 +45,10 @@ async def enqueue_channel_request_publication(
         if request["status"] == "published":
             PUBLICATION_ENQUEUE.labels(request["type"], "duplicate").inc()
             return QueuedPublication(None, "published", request["channel_mid"], request["url"])
-        if request["status"] in ("publishing", "failed"):
+        if request["status"] == "publishing":
             PUBLICATION_ENQUEUE.labels(request["type"], "blocked").inc()
             return QueuedPublication(None, "uncertain")
-        if request["status"] != "ready":
+        if request["status"] not in {"ready", "failed"}:
             PUBLICATION_ENQUEUE.labels(request["type"], "blocked").inc()
             return None
         if await pending_publication_count(conn, user_id) >= settings.MAX_PENDING_PUBLICATIONS:
@@ -56,16 +58,17 @@ async def enqueue_channel_request_publication(
             """
                 INSERT INTO channel_publication_outbox (
                     idempotency_key, kind, request_id, notify_user_id,
-                    channel_chat_id, payload, status
-                ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'pending')
+                    channel_chat_id, payload, status, operation, request_version
+                ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'pending', 'publish', $7)
                 RETURNING *
                 """,
-            f"channel-request:{request_id}",
+            f"channel-request:{request_id}:v{request['version']}",
             request["type"],
             request_id,
             user_id,
             channel_chat_id,
             payload,
+            request["version"],
         )
         await conn.execute(
             "UPDATE channel_requests SET status = 'publishing', updated_at = NOW() WHERE id = $1",
@@ -109,8 +112,8 @@ async def enqueue_admin_publication(
             """
                 INSERT INTO channel_publication_outbox (
                     idempotency_key, kind, admin_user_id, notify_user_id,
-                    channel_chat_id, payload, status
-                ) VALUES ($1, 'admin', $2, $2, $3, $4::jsonb, 'pending')
+                    channel_chat_id, payload, status, operation, request_version
+                ) VALUES ($1, 'admin', $2, $2, $3, $4::jsonb, 'pending', 'publish', 1)
                 ON CONFLICT (idempotency_key) DO NOTHING RETURNING *
                 """,
             idempotency_key,

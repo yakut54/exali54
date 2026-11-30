@@ -1,10 +1,10 @@
 from db import get_db_pool
-from services.retention import caches, inbox, publications, requests, states_users
+from services.retention import caches, inbox, media, publications, requests, states_users
 from services.retention.batching import apply_action, preview_action
 from services.retention.models import BatchResult, CleanupAction
 from services.retention.policy import RetentionPolicy
 
-_GROUPS = {"caches", "inbox", "outbox", "requests", "states_users", "posts"}
+_GROUPS = {"caches", "inbox", "outbox", "requests", "states_users", "posts", "media"}
 
 
 def _ordered_actions(policy: RetentionPolicy, only: str) -> list[CleanupAction]:
@@ -21,6 +21,7 @@ def _ordered_actions(policy: RetentionPolicy, only: str) -> list[CleanupAction]:
         + requests.actions(policy)
         + [item for item in state_actions if item.name.startswith("states.")]
         + [item for item in publication_actions if item.group == "posts"]
+        + media.actions(policy)
         + [item for item in state_actions if item.name.startswith("users.")]
     )
     return [item for item in ordered if item.group in selected or item.name.startswith("users.") and "states_users" in selected]

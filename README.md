@@ -31,6 +31,9 @@
 - Маскирование телефона перед отправкой в DeepSeek.
 - Preview с кнопками «Опубликовать в канал» и «Написать заново».
 - Админские посты: текст, фото и текст с фото.
+- Фото в заявках: durable staging, preview и публикация в канал.
+- «Мои заявки»: просмотр, редактирование и удаление черновиков.
+- Редактирование и удаление опубликованных постов через outbox с подтверждением.
 - Durable inbox и revision FSM: старые callback-кнопки не меняют новый сценарий.
 - Durable publication outbox: повторный клик и replay не создают дубль поста.
 - Безопасная загрузка медиа, лимиты body/text/media и redaction логов.
@@ -190,7 +193,7 @@ docker compose up -d --build
 cd ~/exali54 && git pull && docker compose --profile tools run --rm --build migrate && docker compose up -d --build && docker compose ps && docker compose run --rm --no-deps bot alembic current
 ```
 
-Текущая head-ревизия: `0006_observability`.
+Текущая head-ревизия: `0007_request_media_management`.
 
 ---
 
@@ -241,6 +244,8 @@ cd ~/exali54 && git pull && docker compose --profile tools run --rm --build migr
 - `wait_channel_request_phone`;
 - `wait_channel_request_type`;
 - `wait_channel_request_preview`;
+- `wait_channel_request_edit`;
+- `wait_channel_request_edit_preview`;
 - `wait_channel_admin_post`.
 
 Каждый переход увеличивает `revision`. Callback привязан к активному `mid`; устаревший экран получает «Экран устарел» и не выполняет действие.
@@ -286,8 +291,10 @@ Python затем:
 
 Ключи идемпотентности:
 
-- `channel-request:{request_id}`;
-- `admin-message:{chat_id}:{message_mid}`.
+- `channel-request:{request_id}:v{version}` — публикация;
+- `channel-request:{request_id}:edit:{pending_revision}` — редактирование;
+- `channel-request:{request_id}:delete:{version}` — удаление;
+- `admin-message:{chat_id}:{message_mid}` — ручной пост админа.
 
 Сообщение «поставлено в очередь» не содержит кнопок. Worker редактирует его же в итоговый результат. Если edit невозможен, отправляется fallback и старые кнопки очищаются.
 
@@ -299,9 +306,14 @@ docker compose run --rm --no-deps bot python outbox_cli.py list --status uncerta
 docker compose run --rm --no-deps bot python outbox_cli.py retry <outbox_id>
 docker compose run --rm --no-deps bot python outbox_cli.py resolve-sent <outbox_id> <mid> --url <url>
 docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbox_id>
+docker compose run --rm --no-deps bot python outbox_cli.py reconcile <outbox_id>
 ```
 
 `uncertain` нельзя автоматически переводить в `pending`: оператор сначала проверяет канал.
+
+Outbox поддерживает операции `publish`, `edit` и `delete`. Редактирование опубликованной заявки создаёт pending revision и меняет тот же `channel_mid` только после подтверждения. Удаление требует подтверждения и выполняется через `DELETE /messages`; уже отсутствующий пост считается успешно удалённым.
+
+`resolve-sent` работает только для `publish`. Для `uncertain`-операций `edit`/`delete` используй `reconcile`: он делает `GET /messages/{target_mid}` и повторяет идемпотентный `PUT`/`DELETE`. Если MAX вернул 404, строка остаётся `uncertain` до ручного подтверждения через `resolve-absent`. Для `edit`/`delete` бот должен иметь права MAX `edit`/`delete` (legacy aliases `edit_message`/`delete_message` поддерживаются).
 
 ---
 
@@ -311,8 +323,9 @@ docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbo
 |---|---|
 | `users` | Пользователи |
 | `user_states` | FSM, revision, context, активный `mid` |
-| `channel_requests` | Заявки и их бизнес-статусы |
-| `channel_posts` | Аудит успешно опубликованных постов |
+| `channel_requests` | Заявки, версии, pending edits и бизнес-статусы |
+| `channel_request_attachments` | Нормализованные фото, SHA-256 и MAX payloads |
+| `channel_posts` | Аудит опубликованных и удалённых постов |
 | `channel_publication_outbox` | Durable публикации |
 | `channel_admins` | Кэш админов канала |
 | `channel_admin_sync` | Состояние синхронизации админов |
@@ -605,6 +618,7 @@ docker compose exec -T bot python -m unittest discover -s tests -v
 - При появлении новых CDN-доменов MAX нужно обновить `MEDIA_ALLOWED_HOSTS`.
 - Старые сохранённые черновики не переписываются автоматически — их нужно отправить заново.
 - Retention удаляет данные только из PostgreSQL; сообщения MAX, внешние uploads, логи и backup требуют отдельных политик.
+- Фото черновиков хранятся в PostgreSQL как нормализованные `BYTEA`; опубликованные MAX-токены могут быть повторно использованы, но не заменяют app-owned копию.
 - Alertmanager требует реальный webhook URL; без него профиль мониторинга намеренно не стартует.
 - Расстояние опционально и зависит от DaData/OSRM.
 - Модерация, оплата и подписки в текущий scope не входят.

@@ -2,7 +2,9 @@ import argparse
 import asyncio
 import json
 
+from bot.transport.client import MaxClient
 from db import close_db_pool, init_db_pool
+from services.channel.outbox import reconcile_uncertain_publication
 from services.channel.outbox_completion import resolve_uncertain_sent
 from services.channel.outbox_store import list_publications
 from services.channel.outbox_transitions import mark_uncertain_absent, retry_failed_publication
@@ -27,6 +29,9 @@ def _parser() -> argparse.ArgumentParser:
 
     absent_parser = subparsers.add_parser("resolve-absent")
     absent_parser.add_argument("outbox_id", type=int)
+
+    reconcile_parser = subparsers.add_parser("reconcile")
+    reconcile_parser.add_argument("outbox_id", type=int)
     return parser
 
 
@@ -40,6 +45,12 @@ async def _run(args: argparse.Namespace) -> None:
             print(await retry_failed_publication(args.outbox_id))
         elif args.command == "resolve-sent":
             print(await resolve_uncertain_sent(args.outbox_id, PublishedChannelPost(args.mid, args.url)))
+        elif args.command == "reconcile":
+            client = MaxClient()
+            try:
+                print(await reconcile_uncertain_publication(args.outbox_id, client))
+            finally:
+                await client.aclose()
         else:
             print(await mark_uncertain_absent(args.outbox_id))
     finally:

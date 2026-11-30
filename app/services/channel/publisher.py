@@ -2,6 +2,7 @@ import logging
 from dataclasses import dataclass
 
 from bot.transport.client import MaxClient
+from bot.transport.errors import MaxApiError
 from bot.ui.keyboards import channel_request_keyboard
 from config import settings
 
@@ -57,3 +58,26 @@ async def send_claimed_publication(
 
     logger.info("Published %s to channel %s: %s", kind, channel_chat_id, mid)
     return PublishedChannelPost(mid=mid, url=url)
+
+
+async def edit_claimed_publication(
+    max_client: MaxClient,
+    *,
+    target_mid: str,
+    text: str,
+    attachments: list[dict],
+    buttons: list[list[dict]],
+) -> PublishedChannelPost:
+    result = await max_client.edit_publication(target_mid, text, buttons, attachments)
+    if not result:
+        raise ChannelPublishError("MAX rejected the publication edit")
+    return PublishedChannelPost(mid=target_mid, url=None)
+
+
+async def delete_claimed_publication(max_client: MaxClient, *, target_mid: str) -> PublishedChannelPost:
+    try:
+        await max_client.delete_message(target_mid)
+    except MaxApiError as exc:
+        if exc.status_code != 404 and exc.code not in {"not.found", "message.not.found"}:
+            raise
+    return PublishedChannelPost(mid=target_mid, url=None)

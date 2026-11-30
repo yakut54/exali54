@@ -38,17 +38,41 @@ async def get_publication_by_key(idempotency_key: str) -> dict | None:
 async def get_publication_for_request(request_id: int) -> dict | None:
     async with get_db_pool().acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT * FROM channel_publication_outbox WHERE request_id = $1",
+            "SELECT * FROM channel_publication_outbox WHERE request_id = $1 ORDER BY id DESC LIMIT 1",
             request_id,
         )
     return dict(row) if row else None
+
+
+async def get_publication(outbox_id: int) -> dict | None:
+    async with get_db_pool().acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM channel_publication_outbox WHERE id = $1",
+            outbox_id,
+        )
+    return dict(row) if row else None
+
+
+async def has_active_request_mutation(request_id: int) -> bool:
+    async with get_db_pool().acquire() as conn:
+        value = await conn.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM channel_publication_outbox
+                WHERE request_id = $1 AND operation IN ('edit','delete')
+                  AND status IN ('pending','sending','uncertain')
+            )
+            """,
+            request_id,
+        )
+    return bool(value)
 
 
 async def list_publications(status: str | None = None, limit: int = 50) -> list[dict]:
     async with get_db_pool().acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT id, idempotency_key, kind, request_id, admin_user_id, status,
+            SELECT id, idempotency_key, kind, operation, request_id, admin_user_id, status,
                    attempts, available_at, locked_at, channel_mid, url, notify_mid, last_error,
                    created_at, updated_at, sent_at
             FROM channel_publication_outbox
@@ -75,6 +99,23 @@ async def claim_next_publication(lease_token: str) -> dict | None:
             )
             RETURNING *
             """,
+            lease_token,
+        )
+    return dict(row) if row else None
+
+
+async def claim_uncertain_mutation(outbox_id: int, lease_token: str) -> dict | None:
+    async with get_db_pool().acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE channel_publication_outbox
+            SET status = 'sending', attempts = attempts + 1,
+                locked_at = NOW(), locked_by = $2, updated_at = NOW(), last_error = NULL
+            WHERE id = $1 AND status = 'uncertain' AND operation IN ('edit','delete')
+              AND target_mid IS NOT NULL
+            RETURNING *
+            """,
+            outbox_id,
             lease_token,
         )
     return dict(row) if row else None

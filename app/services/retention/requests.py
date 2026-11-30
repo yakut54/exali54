@@ -3,6 +3,10 @@ from services.retention.models import CleanupAction
 from services.retention.policy import RetentionPolicy
 
 _NO_OUTBOX = "NOT EXISTS (SELECT 1 FROM channel_publication_outbox o WHERE o.request_id = t.id)"
+_NO_ACTIVE_OUTBOX = (
+    "NOT EXISTS (SELECT 1 FROM channel_publication_outbox o "
+    "WHERE o.request_id = t.id AND o.status IN ('pending','sending','uncertain'))"
+)
 _NO_STATE = "NOT EXISTS (SELECT 1 FROM user_states s WHERE s.channel_request_id = t.id)"
 _AUDIT_EXISTS = (
     "EXISTS (SELECT 1 FROM channel_posts p WHERE p.request_id = t.id "
@@ -64,5 +68,23 @@ def actions(policy: RetentionPolicy) -> list[CleanupAction]:
             f"status = 'published' AND published_at <= NOW() - make_interval(days => $1) "
             f"AND {_AUDIT_EXISTS} AND {_NO_OUTBOX} AND {_NO_STATE}",
             (policy.request_published_delete_days,),
+        ),
+        update_action(
+            "requests.deleted.scrub",
+            "requests",
+            "channel_requests",
+            "raw_text = '', parsed_data = '{}'::jsonb, formatted_text = NULL, "
+            "pending_edit = NULL, attachments = '[]'::jsonb",
+            f"status = 'deleted' AND updated_at <= NOW() - make_interval(days => $1) "
+            f"AND {_NO_ACTIVE_OUTBOX} AND {_NO_STATE}",
+            (policy.request_failed_scrub_days,),
+        ),
+        delete_action(
+            "requests.deleted.delete",
+            "requests",
+            "channel_requests",
+            f"status = 'deleted' AND updated_at <= NOW() - make_interval(days => $1) "
+            f"AND {_NO_OUTBOX} AND {_NO_STATE}",
+            (policy.request_failed_delete_days,),
         ),
     ]

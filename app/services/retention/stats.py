@@ -10,6 +10,7 @@ async def retention_stats(policy: RetentionPolicy) -> dict:
             "inbox_updates",
             "inbox_dedup_keys",
             "channel_requests",
+            "channel_request_attachments",
             "channel_posts",
             "channel_publication_outbox",
             "rate_limits",
@@ -99,6 +100,9 @@ async def retention_stats(policy: RetentionPolicy) -> dict:
         unknown_active = await conn.fetchval(
             "SELECT COUNT(*) FROM inbox_updates WHERE user_id IS NULL AND status IN ('pending','processing')"
         )
+        operations = await conn.fetch(
+            "SELECT operation, status, COUNT(*) AS count FROM channel_publication_outbox GROUP BY operation, status"
+        )
         return {
             "tables": tables,
             "inbox": dict(inbox),
@@ -109,4 +113,5 @@ async def retention_stats(policy: RetentionPolicy) -> dict:
             "users": dict(users),
             "caches": dict(caches),
             "unknown_active_inbox_user": unknown_active,
+            "publication_operations": [dict(row) for row in operations],
         }
