@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
+from typing import Any
 
 from bot.parsing.updates import (
     edit_or_send,
@@ -28,11 +29,11 @@ from bot.ui.keyboards import (
     main_menu_keyboard,
 )
 from services.admin import (
+    StaleStateError,
     admin_callback,
     admin_panel_text,
     channel_admin_panel_text,
     publish_admin_channel_post,
-    StaleStateError,
 )
 from services.channel.admins import can_publish_channel_posts, is_bot_admin, is_channel_admin
 from services.channel.publisher import ChannelConfigurationError, publish_channel_request
@@ -78,11 +79,11 @@ _CHANNEL_REQUEST_INTRO = (
     "Необязательные детали можно не указывать."
 )
 
-_background: set[asyncio.Task] = set()
+_background: set[asyncio.Task[Any]] = set()
 
 
-def _spawn(coro: Awaitable) -> None:
-    task = asyncio.create_task(coro)
+def _spawn(coro: Coroutine[Any, Any, Any]) -> None:
+    task: asyncio.Task[Any] = asyncio.create_task(coro)
     _background.add(task)
     task.add_done_callback(_background.discard)
 
@@ -161,6 +162,10 @@ async def _finish_channel_request_preview(
     prepared: PreparedChannelRequest,
     raw_text: str,
 ) -> None:
+    if prepared.parsed is None or prepared.formatted_text is None or prepared.metrics is None:
+        logger.error("Prepared channel request is incomplete")
+        await ctx.fresh("⚠️ Не удалось подготовить заявку. Отправь её ещё раз.", back_to_home_keyboard())
+        return
     request_id = await create_channel_request(
         ctx.user_id,
         raw_text,
@@ -398,25 +403,31 @@ async def _route_prepared_channel_request(
     if not await _revision_is_current(ctx.user_id, ctx.revision):
         return
     validation = prepared.validation
+    message = validation.message or "⚠️ Проверь заявку и отправь её ещё раз."
     if validation.parse_failed or validation.missing_content:
         await set_user_state(ctx.user_id, "wait_channel_request")
-        await ctx.fresh(validation.message, back_to_home_keyboard())
+        await ctx.fresh(message, back_to_home_keyboard())
+        return
+    parsed = prepared.parsed
+    if parsed is None:
+        await set_user_state(ctx.user_id, "wait_channel_request")
+        await ctx.fresh(message, back_to_home_keyboard())
         return
     if validation.missing_type:
         await set_user_state(
             ctx.user_id,
             "wait_channel_request_type",
-            context=request_context(raw_text, prepared.parsed),
+            context=request_context(raw_text, parsed),
         )
-        await ctx.fresh(validation.message, back_to_home_keyboard())
+        await ctx.fresh(message, back_to_home_keyboard())
         return
     if validation.missing_phone:
         await set_user_state(
             ctx.user_id,
             "wait_channel_request_phone",
-            context=request_context(raw_text, prepared.parsed),
+            context=request_context(raw_text, parsed),
         )
-        await ctx.fresh(validation.message, back_to_home_keyboard())
+        await ctx.fresh(message, back_to_home_keyboard())
         return
     await _finish_channel_request_preview(ctx, prepared, raw_text)
 

@@ -69,7 +69,9 @@ def parsed_from_context(context: dict | None) -> tuple[str | None, ParsedChannel
     if not isinstance(context, dict):
         return None, None
     raw_text = context.get("raw_text") if isinstance(context.get("raw_text"), str) else None
-    return raw_text, _parsed_from_dict(context.get("parsed"))
+    parsed_data = context.get("parsed")
+    parsed = _parsed_from_dict(parsed_data) if isinstance(parsed_data, dict) else None
+    return raw_text, parsed
 
 
 async def prepare_from_parsed(parsed: ParsedChannelRequest) -> PreparedChannelRequest:

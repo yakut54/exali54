@@ -8,8 +8,8 @@ from services.channel.basic_fallbacks import (
     load_type,
     payment_terms,
 )
-from services.channel.dto import ParsedChannelRequest
 from services.channel.details_sanitizer import sanitize_details
+from services.channel.dto import ParsedChannelRequest
 from services.channel.logistics_fallbacks import (
     additional_routes,
     loading_type,

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from bot.transport.client import MaxClient
 from config import settings
@@ -31,7 +31,7 @@ async def refresh_channel_admins(max_client: MaxClient, force: bool = False) -> 
     chat_id = settings.MAX_CHANNEL_ID
 
     async with _sync_lock:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if not force:
             async with get_db_pool().acquire() as conn:
                 if await _sync_is_fresh(conn, chat_id, now):
@@ -50,13 +50,13 @@ async def refresh_channel_admins(max_client: MaxClient, force: bool = False) -> 
                             last_error = EXCLUDED.last_error
                     """,
                     chat_id,
-                    datetime.now(timezone.utc),
+                    datetime.now(UTC),
                     str(exc)[:1000],
                 )
             logger.warning("Failed to refresh channel admins for %s: %s", chat_id, exc)
             return False
 
-        checked_at = datetime.now(timezone.utc)
+        checked_at = datetime.now(UTC)
         expires_at = checked_at + timedelta(seconds=settings.CHANNEL_ADMIN_CACHE_TTL)
         rows = []
         for admin in admins:
@@ -68,24 +68,23 @@ async def refresh_channel_admins(max_client: MaxClient, force: bool = False) -> 
                 permissions = []
             rows.append((chat_id, user_id, json.dumps(permissions, ensure_ascii=False)))
 
-        async with get_db_pool().acquire() as conn:
-            async with conn.transaction():
-                await conn.execute("DELETE FROM channel_admins WHERE channel_chat_id = $1", chat_id)
-                if rows:
-                    await conn.executemany(
-                        """
+        async with get_db_pool().acquire() as conn, conn.transaction():
+            await conn.execute("DELETE FROM channel_admins WHERE channel_chat_id = $1", chat_id)
+            if rows:
+                await conn.executemany(
+                    """
                         INSERT INTO channel_admins (
                             channel_chat_id, user_id, is_admin, permissions, checked_at, expires_at
                         )
                         VALUES ($1, $2, TRUE, $3::jsonb, $4, $5)
                         """,
-                        [
-                            (channel_id, admin_user_id, admin_permissions, checked_at, expires_at)
-                            for channel_id, admin_user_id, admin_permissions in rows
-                        ],
-                    )
-                await conn.execute(
-                    """
+                    [
+                        (channel_id, admin_user_id, admin_permissions, checked_at, expires_at)
+                        for channel_id, admin_user_id, admin_permissions in rows
+                    ],
+                )
+            await conn.execute(
+                """
                     INSERT INTO channel_admin_sync (channel_chat_id, last_success_at, last_error_at, last_error)
                     VALUES ($1, $2, NULL, NULL)
                     ON CONFLICT (channel_chat_id) DO UPDATE
@@ -93,9 +92,9 @@ async def refresh_channel_admins(max_client: MaxClient, force: bool = False) -> 
                             last_error_at = NULL,
                             last_error = NULL
                     """,
-                    chat_id,
-                    checked_at,
-                )
+                chat_id,
+                checked_at,
+            )
         logger.info("Refreshed %s channel admins for %s", len(rows), chat_id)
         return True
 

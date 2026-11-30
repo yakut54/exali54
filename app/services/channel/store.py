@@ -3,9 +3,8 @@ from dataclasses import asdict
 
 from config import settings
 from db import get_db_pool
-
-from services.channel.metrics import ChannelRequestMetrics
 from services.channel.dto import ParsedChannelRequest
+from services.channel.metrics import ChannelRequestMetrics
 
 
 def _parsed_to_dict(parsed: ParsedChannelRequest) -> dict:

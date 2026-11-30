@@ -1,8 +1,7 @@
 import asyncio
 
-from services.states import get_user_state, save_last_mid
-
 from bot.transport.client import MaxClient
+from services.states import get_user_state, save_last_mid
 
 
 def as_int(value) -> int | None:
@@ -44,15 +43,21 @@ def extract_chat_type(payload: dict) -> str | None:
 
 
 def extract_user_id(payload: dict) -> int | None:
-    if isinstance(cb := payload.get("callback"), dict) and isinstance(usr := cb.get("user"), dict):
-        if (uid := as_int(usr.get("user_id"))) is not None:
-            return uid
+    if (
+        isinstance(cb := payload.get("callback"), dict)
+        and isinstance(usr := cb.get("user"), dict)
+        and (uid := as_int(usr.get("user_id"))) is not None
+    ):
+        return uid
     for key in ("user", "sender"):
         if isinstance(obj := payload.get(key), dict) and (uid := as_int(obj.get("user_id"))) is not None:
             return uid
-    if isinstance(msg := payload.get("message"), dict) and isinstance(snd := msg.get("sender"), dict):
-        if (uid := as_int(snd.get("user_id"))) is not None:
-            return uid
+    if (
+        isinstance(msg := payload.get("message"), dict)
+        and isinstance(snd := msg.get("sender"), dict)
+        and (uid := as_int(snd.get("user_id"))) is not None
+    ):
+        return uid
     return extract_chat_id(payload)
 
 
@@ -64,7 +69,8 @@ def extract_msg_body(payload: dict) -> tuple[str | None, str]:
     if not isinstance(body, dict):
         return None, ""
     mid = body.get("mid") if isinstance(body.get("mid"), str) and body.get("mid") else None
-    text = body.get("text").strip() if isinstance(body.get("text"), str) else ""
+    raw_text = body.get("text")
+    text = raw_text.strip() if isinstance(raw_text, str) else ""
     return mid, text
 
 

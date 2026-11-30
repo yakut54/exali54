@@ -1,9 +1,8 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from services.cities_dict import normalize_city_name
-
 from services.channel.dto import ChannelRequestItem
+from services.cities_dict import normalize_city_name
 
 
 def _text(value) -> str | None:
@@ -17,10 +16,11 @@ def _decimal(value) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     raw = str(value).replace(" ", "").replace("\u00a0", "").strip()
-    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
-        raw = raw.replace(".", "")
-    else:
-        raw = raw.replace(",", ".")
+    raw = (
+        raw.replace(".", "")
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw)
+        else raw.replace(",", ".")
+    )
     try:
         result = Decimal(raw)
     except (InvalidOperation, ValueError):

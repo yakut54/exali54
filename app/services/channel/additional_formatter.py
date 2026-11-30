@@ -61,6 +61,6 @@ def format_additional_items(
 ) -> str:
     blocks = [
         "\n".join(_item_lines(item, metric, index))
-        for index, (item, metric) in enumerate(zip(items, metrics), start=1)
+        for index, (item, metric) in enumerate(zip(items, metrics, strict=False), start=1)
     ]
     return "\n\n".join(blocks)

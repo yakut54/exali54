@@ -8,7 +8,6 @@ from bot.transport.client import MaxClient
 from bot.ui.keyboards import admin_keyboard, back_to_home_keyboard
 from config import settings
 from db import get_db_pool
-
 from services.channel.publisher import publish_admin_post
 from services.states import clear_user_state, get_user_state, set_user_state
 

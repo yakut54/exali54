@@ -6,14 +6,14 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import httpx
-from config import settings
 
+from config import settings
 from services.channel.basic_fallbacks import contact_name
 from services.channel.dto import ParsedChannelRequest
 from services.channel.fallbacks import apply_fallbacks
 from services.channel.item_parser import parse_additional_items
 from services.channel.segmentation import apply_primary_only_policy, segment_request_text
-from services.cities_dict import normalize_city_name
+from services.cities_dict import extract_explicit_route, normalize_city_name
 
 logger = logging.getLogger("max-bot.channel.parser")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+7|8)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}(?!\d)")
@@ -32,10 +32,11 @@ def _decimal(value) -> Decimal | None:
     if value is None or isinstance(value, bool):
         return None
     raw = str(value).replace(" ", "").replace("\u00a0", "").strip()
-    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
-        raw = raw.replace(".", "")
-    else:
-        raw = raw.replace(",", ".")
+    raw = (
+        raw.replace(".", "")
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw)
+        else raw.replace(",", ".")
+    )
     try:
         result = Decimal(raw)
     except (InvalidOperation, ValueError):
@@ -95,6 +96,10 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
     request_type = data.get("type") if data.get("type") in ("cargo", "transport") else None
     from_city = _text(data.get("from_city"))
     to_city = _text(data.get("to_city"))
+    explicit_route = extract_explicit_route(primary_masked)
+    if explicit_route:
+        from_city, to_city = explicit_route
+        logger.info("Using explicit route cities from source text")
     rate_type = data.get("rate_type") if data.get("rate_type") in ("total", "per_ton", "per_km") else None
     vat = data.get("vat") if isinstance(data.get("vat"), bool) else None
     phone = phone or _text(data.get("phone"))

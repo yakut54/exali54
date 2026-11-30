@@ -3,9 +3,9 @@ import logging
 import mimetypes
 
 import httpx
-from config import settings
 
 from bot.transport.documents import download_file as download_document
+from config import settings
 
 logger = logging.getLogger("max-bot.client")
 
@@ -40,9 +40,8 @@ class MaxClient:
     ) -> dict:
         body: dict = {"text": text, "format": "markdown"}
         combined = list(attachments or [])
-        if buttons is not None:
-            if buttons:
-                combined.append({"type": "inline_keyboard", "payload": {"buttons": buttons}})
+        if buttons:
+            combined.append({"type": "inline_keyboard", "payload": {"buttons": buttons}})
         if attachments is not None or buttons is not None:
             body["attachments"] = combined
         return body

@@ -53,7 +53,7 @@ async def _publish_post(
     mid = body.get("mid") if isinstance(body, dict) else None
     if not isinstance(mid, str) or not mid:
         raise ChannelPublishError("MAX response does not contain message.body.mid")
-    url = message.get("url") if isinstance(message.get("url"), str) else None
+    url = message.get("url") if isinstance(message, dict) and isinstance(message.get("url"), str) else None
 
     logger.info("Published %s to channel %s: %s", kind, settings.MAX_CHANNEL_ID, mid)
     return PublishedChannelPost(mid=mid, url=url)

@@ -1,6 +1,7 @@
 import json
 
 import asyncpg
+
 from config import settings
 from db_schema import INIT_SQL
 

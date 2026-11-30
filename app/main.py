@@ -5,12 +5,13 @@ import json
 import logging
 from contextlib import asynccontextmanager, suppress
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
 from bot.transport.client import WEBHOOK_URL, MaxClient
 from config import settings
 from db import close_db_pool, enqueue_update, init_db_pool
 from services.channel.admins import refresh_channel_admins
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
 
 logging.basicConfig(
     level=logging.INFO,
@@ -107,9 +108,9 @@ async def webhook(request: Request):
 
     try:
         payload = await request.json()
-    except Exception:
+    except Exception as exc:
         logger.warning("Webhook body is not valid JSON")
-        raise HTTPException(status_code=400, detail="invalid json")
+        raise HTTPException(status_code=400, detail="invalid json") from exc
 
     if not isinstance(payload, dict):
         logger.warning("Webhook body is not a JSON object: %r", payload)

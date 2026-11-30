@@ -1,9 +1,9 @@
 import math
 
 import httpx
+
 from config import settings
 from db import get_db_pool
-
 from services.cities_dict import normalize_city_name
 
 GEOCODE_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/suggest/address"

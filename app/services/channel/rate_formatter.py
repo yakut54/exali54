@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 from services.channel.dto import ChannelRequestItem, ParsedChannelRequest
 from services.channel.metrics import ChannelRequestMetrics

@@ -70,6 +70,10 @@ CITY_ALIASES = {
     "блгв": "Благовещенск",
     "якт": "Якутск",
     "нхд": "Находка",
+    "н.бестях": "Нижний Бестях",
+    "н. бестях": "Нижний Бестях",
+    "н бестях": "Нижний Бестях",
+    "бестях": "Нижний Бестях",
     "усс": "Уссурийск",
     "ярик": "Ярославль",
     "ярсл": "Ярославль",
@@ -77,6 +81,36 @@ CITY_ALIASES = {
     "влгд": "Волгодонск",
     "алмата": "Алматы",
 }
+
+_CITY_CANONICAL = {**CITY_NORM_MAP, **CITY_ALIASES}
+_CITY_KEYS = sorted(_CITY_CANONICAL, key=len, reverse=True)
+
+
+def _city_pattern(key: str) -> str:
+    return re.escape(key).replace(r"\ ", r"[\s-]+")
+
+
+_CITY_RE = re.compile(
+    rf"(?<![а-яё])(?:{'|'.join(_city_pattern(key) for key in _CITY_KEYS)})(?![а-яё])",
+    re.IGNORECASE,
+)
+
+
+def extract_explicit_route(text: str) -> tuple[str, str] | None:
+    value = text.lower().replace("ё", "е")
+    matches = list(_CITY_RE.finditer(value))
+    if len(matches) != 2:
+        return None
+    first, second = matches
+    separator = value[first.end() : second.start()]
+    if not re.fullmatch(r"\s*(?:-|—|–|→)\s*", separator):
+        return None
+    return (
+        _CITY_CANONICAL[_norm(first.group(0))],
+        _CITY_CANONICAL[_norm(second.group(0))],
+    )
+
+
 def normalize_city_name(raw: str | None) -> str:
     value = " ".join((raw or "").strip().split()).strip(" ,.;:")
     key = _norm(value)

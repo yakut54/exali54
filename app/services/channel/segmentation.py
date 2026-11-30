@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from typing import Any
 
 from services.channel.dto import ParsedChannelRequest
 
@@ -69,13 +70,13 @@ def apply_primary_only_policy(
         "vehicle_requirements",
         "vehicle_dimensions",
     )
-    updates = {}
+    updates: dict[str, Any] = {}
     for field in text_fields:
         value = getattr(parsed, field)
         if value and not _present(segmented.primary, value):
             updates[field] = None
     for field in ("weight_t", "rate_value"):
-        value: Decimal | None = getattr(parsed, field)
-        if value is not None and not _present(segmented.primary, format(value, "f")):
+        number: Decimal | None = getattr(parsed, field)
+        if number is not None and not _present(segmented.primary, format(number, "f")):
             updates[field] = None
     return replace(parsed, **updates)
