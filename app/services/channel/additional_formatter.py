@@ -24,7 +24,7 @@ def _item_lines(item: ChannelRequestItem, metrics: ChannelRequestMetrics, index:
             lines.append(f"📍 Маршрут: {_safe(route)}")
     if metrics.distance_km:
         approx = "≈ " if metrics.is_distance_approx else ""
-        lines.append(f"🛣 Расстояние: {approx}{metrics.distance_km} км")
+        lines.append(f"🛣 Расстояние: **{approx}{metrics.distance_km} км**")
     if item.cargo_name:
         lines.append(f"📦 Груз: {_safe(item.cargo_name)}")
     if item.vehicle_type:

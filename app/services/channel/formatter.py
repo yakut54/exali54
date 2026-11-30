@@ -55,7 +55,7 @@ def format_channel_request(
             lines.append(f"➡️ Готов ехать: {_safe(parsed.to_city)}")
         if metrics.distance_km:
             approx = "≈ " if metrics.is_distance_approx else ""
-            lines.append(f"🛣 Расстояние: {approx}{metrics.distance_km} км")
+            lines.append(f"🛣 Расстояние: **{approx}{metrics.distance_km} км**")
         if parsed.vehicle_type:
             lines.append(f"🚚 Машина: {_safe(parsed.vehicle_type)}")
         if parsed.weight_t is not None:
@@ -85,7 +85,7 @@ def format_channel_request(
             route = f"{_safe(parsed.from_city)} → {_safe(parsed.to_city)}"
             if metrics.distance_km:
                 approx = "≈ " if metrics.is_distance_approx else ""
-                route += f" ({approx}{metrics.distance_km} км)"
+                route += f" (**{approx}{metrics.distance_km} км**)"
             lines.append(f"📍 Маршрут: {route}")
         elif parsed.from_city:
             lines.append(f"📍 Погрузка: {_safe(parsed.from_city)}")
@@ -116,6 +116,8 @@ def format_channel_request(
     lines.extend(rate_lines(parsed, metrics))
     if parsed.details:
         lines.append(f"ℹ️ Детали: {_safe(parsed.details, limit=1000)}")
+    if parsed.additional_items or parsed.additional_routes:
+        lines.append("")
     if parsed.additional_items and additional_metrics:
         lines.append(
             "🧭 Доп. маршруты:\n\n"

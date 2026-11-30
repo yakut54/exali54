@@ -29,11 +29,11 @@ def rate_lines(
         lines = [f"💰 Ставка: **{_money(metrics.total_rate or parsed.rate_value)} ₽**{vat}"]
 
     if metrics.total_rate is not None and parsed.rate_type == "per_ton":
-        lines.append(f"📊 Общая стоимость груза: **{_money(metrics.total_rate)} ₽**")
+        lines.append(f"📊 Стоимость всего груза: **{_money(metrics.total_rate)} ₽**")
     elif metrics.total_rate is not None and parsed.rate_type == "per_km":
         lines.append(f"📊 Всего за рейс: **{_money(metrics.total_rate)} ₽**")
     if metrics.rate_per_km is not None and parsed.rate_type != "per_km":
         approx = "≈ " if metrics.is_distance_approx else ""
-        label = "₽/км всего груза" if parsed.rate_type == "per_ton" else "₽/км"
+        label = "₽/км (весь груз)" if parsed.rate_type == "per_ton" else "₽/км"
         lines.append(f"🛣 {label}: **{approx}{_money(metrics.rate_per_km)} ₽**")
     return lines
