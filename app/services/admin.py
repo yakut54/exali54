@@ -10,9 +10,13 @@ from config import settings
 from db import get_db_pool
 
 from services.channel.publisher import publish_admin_post
-from services.orders import clear_user_state, set_user_state
+from services.orders import clear_user_state, get_user_state, set_user_state
 
 logger = logging.getLogger("max-bot.admin")
+
+
+class StaleStateError(RuntimeError):
+    """Admin dialog changed while the post was being prepared."""
 
 
 def admin_panel_text() -> str:
@@ -46,6 +50,7 @@ async def publish_admin_channel_post(
     text: str,
     image_urls: list[str],
     max_client: MaxClient,
+    expected_revision: int | None = None,
 ) -> tuple[str, str | None]:
     attachments: list[dict] = []
     for index, url in enumerate(image_urls, start=1):
@@ -53,6 +58,10 @@ async def publish_admin_channel_post(
         payload = await max_client.upload_image(image_bytes, _image_filename(image_bytes, index))
         attachments.append({"type": "image", "payload": payload})
 
+    if expected_revision is not None:
+        state = await get_user_state(user_id)
+        if state is None or state.get("revision") != expected_revision:
+            raise StaleStateError
     published = await publish_admin_post(max_client, text, attachments=attachments)
     try:
         async with get_db_pool().acquire() as conn:

@@ -12,20 +12,22 @@ async def set_user_state(
     order_id: int | None = None,
     channel_request_id: int | None = None,
     context: dict | None = None,
-) -> None:
+) -> int:
     pool = get_db_pool()
     context_json = json.dumps(context or {}, ensure_ascii=False)
     async with pool.acquire() as conn:
-        await conn.execute(
+        revision = await conn.fetchval(
             """
-            INSERT INTO user_states (user_id, state, order_id, channel_request_id, context)
-            VALUES ($1, $2, $3, $4, $5::jsonb)
+            INSERT INTO user_states (user_id, state, order_id, channel_request_id, context, revision)
+            VALUES ($1, $2, $3, $4, $5::jsonb, 1)
             ON CONFLICT (user_id) DO UPDATE
                 SET state = EXCLUDED.state,
                     order_id = EXCLUDED.order_id,
                     channel_request_id = CASE WHEN EXCLUDED.state = 'idle' THEN NULL ELSE EXCLUDED.channel_request_id END,
                     context = CASE WHEN EXCLUDED.state = 'idle' THEN '{}'::jsonb ELSE EXCLUDED.context END,
+                    revision = user_states.revision + 1,
                     pending_photo_path = CASE WHEN EXCLUDED.state = 'wait_ttn_photo' THEN user_states.pending_photo_path ELSE NULL END
+            RETURNING revision
             """,
             user_id,
             state,
@@ -33,6 +35,7 @@ async def set_user_state(
             channel_request_id,
             context_json,
         )
+    return int(revision)
 
 
 async def get_user_state(user_id: int) -> dict | None:
@@ -40,7 +43,7 @@ async def get_user_state(user_id: int) -> dict | None:
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT user_id, state, order_id, channel_request_id, context, last_mid, last_text, pending_photo_path
+            SELECT user_id, state, order_id, channel_request_id, revision, context, last_mid, last_text, pending_photo_path
             FROM user_states
             WHERE user_id = $1
             """,

@@ -32,6 +32,7 @@ from services.admin import (
     admin_panel_text,
     channel_admin_panel_text,
     publish_admin_channel_post,
+    StaleStateError,
 )
 from services.channel.admins import can_publish_channel_posts, is_bot_admin, is_channel_admin
 from services.channel.publisher import ChannelConfigurationError, publish_channel_request
@@ -99,6 +100,11 @@ async def _main_menu_keyboard(user_id: int, max_client: MaxClient) -> Keyboard:
     return main_menu_keyboard(is_bot_admin=bot_admin, can_admin=can_admin)
 
 
+async def _revision_is_current(user_id: int, revision: int) -> bool:
+    state = await get_user_state(user_id)
+    return state is not None and state.get("revision") == revision
+
+
 @dataclass(frozen=True)
 class CallbackCtx:
     chat_id: int
@@ -122,6 +128,7 @@ class MessageCtx:
     text: str
     payload: dict
     client: MaxClient
+    revision: int = 0
 
     async def fresh(self, text: str, kb: Keyboard) -> None:
         await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
@@ -276,12 +283,20 @@ async def _handle_callback(payload: dict, max_client: MaxClient) -> None:
         return
     mid, old_text = extract_msg_body(payload)
     cb_id = cb.get("callback_id") if isinstance(cb.get("callback_id"), str) else None
+    await get_or_create_user(user_id)
+    state = await get_user_state(user_id)
+    active_mid = state.get("last_mid") if state else None
+    sensitive = data.startswith(("channel:", "admin:"))
+    if (active_mid and mid != active_mid) or (sensitive and (not active_mid or mid != active_mid)):
+        if cb_id:
+            await max_client.answer_callback(cb_id, notification="Экран устарел")
+        logger.info("Stale callback ignored for user %s", user_id)
+        return
     if cb_id:
         _spawn(max_client.answer_callback(cb_id, notification="⏳"))
     handler = _resolve_callback(data)
     if handler is None:
         return
-    await get_or_create_user(user_id)
     await handler(CallbackCtx(chat_id, user_id, mid, old_text, data, max_client))
 
 
@@ -352,7 +367,15 @@ async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
         await ctx.fresh("⚠️ Не удалось прочитать изображение. Пришли фото ещё раз.", back_to_home_keyboard())
         return
     try:
-        _, url = await publish_admin_channel_post(ctx.user_id, ctx.text, image_urls, ctx.client)
+        _, url = await publish_admin_channel_post(
+            ctx.user_id,
+            ctx.text,
+            image_urls,
+            ctx.client,
+            expected_revision=ctx.revision,
+        )
+    except StaleStateError:
+        return
     except ChannelConfigurationError:
         logger.exception("Channel publication is not configured")
         await ctx.fresh("⚠️ Проверь MAX_CHANNEL_ID и MAX_BOT_USERNAME.", back_to_home_keyboard())
@@ -372,6 +395,8 @@ async def _route_prepared_channel_request(
     prepared: PreparedChannelRequest,
     raw_text: str,
 ) -> None:
+    if not await _revision_is_current(ctx.user_id, ctx.revision):
+        return
     validation = prepared.validation
     if validation.parse_failed or validation.missing_content:
         await set_user_state(ctx.user_id, "wait_channel_request")
@@ -434,6 +459,7 @@ async def _handle_channel_request_type(ctx: MessageCtx, state: dict) -> None:
 
 async def _on_free_message(ctx: MessageCtx) -> None:
     state = await get_user_state(ctx.user_id) or {}
+    ctx = replace(ctx, revision=state.get("revision", 0))
     name = state.get("state")
     request_id = state.get("channel_request_id")
 

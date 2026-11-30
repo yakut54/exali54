@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS user_states (
     state VARCHAR(64) NOT NULL DEFAULT 'idle',
     order_id INT REFERENCES orders(id) ON DELETE SET NULL,
     channel_request_id INT REFERENCES channel_requests(id) ON DELETE SET NULL,
+    revision INT NOT NULL DEFAULT 0,
     context JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_mid VARCHAR(128),
     last_text TEXT,
@@ -136,6 +137,7 @@ ALTER TABLE user_states ADD COLUMN IF NOT EXISTS last_mid VARCHAR(128);
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS last_text TEXT;
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS pending_photo_path TEXT;
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS channel_request_id INT REFERENCES channel_requests(id) ON DELETE SET NULL;
+ALTER TABLE user_states ADD COLUMN IF NOT EXISTS revision INT NOT NULL DEFAULT 0;
 ALTER TABLE user_states ADD COLUMN IF NOT EXISTS context JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS inn_cache (
