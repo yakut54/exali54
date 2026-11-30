@@ -11,6 +11,7 @@ from config import settings
 from services.channel.basic_fallbacks import contact_name
 from services.channel.dto import ParsedChannelRequest
 from services.channel.fallbacks import apply_fallbacks
+from services.channel.item_parser import parse_additional_items
 from services.channel.segmentation import apply_primary_only_policy, segment_request_text
 from services.cities_dict import normalize_city_name
 
@@ -121,6 +122,7 @@ async def parse_channel_request(text: str) -> ParsedChannelRequest | None:
         vehicle_dimensions=_text(data.get("vehicle_dimensions")),
         additional_routes=_text(data.get("additional_routes")),
         contact_name=_text(data.get("contact_name")),
+        additional_items=parse_additional_items(data, request_type),
     )
     if segmented.additional:
         additional = _PHONE_RE.sub("", segmented.additional).strip()

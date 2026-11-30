@@ -2,7 +2,7 @@ import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
-from services.channel.dto import ParsedChannelRequest
+from services.channel.dto import ChannelRequestItem, ParsedChannelRequest
 from services.channel.formatter import format_channel_request
 from services.channel.metrics import ChannelRequestMetrics, calculate_request_metrics
 from services.channel.request_parser import parse_channel_request
@@ -15,26 +15,46 @@ class PreparedChannelRequest:
     validation: ChannelRequestValidation
     metrics: ChannelRequestMetrics | None
     formatted_text: str | None
+    additional_metrics: tuple[ChannelRequestMetrics, ...] = ()
 
 
-def _parsed_to_dict(parsed: ParsedChannelRequest) -> dict:
-    data = asdict(parsed)
-    for key in ("weight_t", "rate_value"):
-        if data[key] is not None:
-            data[key] = str(data[key])
-    return data
+def _jsonable(value):
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
 
 
-def _parsed_from_dict(data: dict) -> ParsedChannelRequest | None:
-    if not isinstance(data, dict):
-        return None
-    values = dict(data)
+def _decimal_fields(values: dict) -> dict:
     for key in ("weight_t", "rate_value"):
         if values.get(key) is not None:
             try:
                 values[key] = Decimal(str(values[key]))
             except Exception:
                 values[key] = None
+    return values
+
+
+def _parsed_to_dict(parsed: ParsedChannelRequest) -> dict:
+    return _jsonable(asdict(parsed))
+
+
+def _parsed_from_dict(data: dict) -> ParsedChannelRequest | None:
+    if not isinstance(data, dict):
+        return None
+    values = _decimal_fields(dict(data))
+    items = []
+    for raw_item in values.pop("additional_items", []) or []:
+        if not isinstance(raw_item, dict):
+            continue
+        try:
+            items.append(ChannelRequestItem(**_decimal_fields(dict(raw_item))))
+        except TypeError:
+            continue
+    values["additional_items"] = tuple(items)
     try:
         return ParsedChannelRequest(**values)
     except TypeError:
@@ -57,8 +77,16 @@ async def prepare_from_parsed(parsed: ParsedChannelRequest) -> PreparedChannelRe
     if not validation.ok:
         return PreparedChannelRequest(parsed, validation, None, None)
     metrics = await calculate_request_metrics(parsed)
-    formatted = format_channel_request(parsed, metrics, validation.phone)
-    return PreparedChannelRequest(parsed, validation, metrics, formatted)
+    additional_metrics = tuple(
+        [await calculate_request_metrics(item) for item in parsed.additional_items]
+    )
+    formatted = format_channel_request(
+        parsed,
+        metrics,
+        validation.phone,
+        additional_metrics=additional_metrics,
+    )
+    return PreparedChannelRequest(parsed, validation, metrics, formatted, additional_metrics)
 
 
 async def prepare_channel_request(raw_text: str) -> PreparedChannelRequest:

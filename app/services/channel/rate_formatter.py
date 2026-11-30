@@ -1,6 +1,6 @@
 from decimal import Decimal, ROUND_HALF_UP
 
-from services.channel.dto import ParsedChannelRequest
+from services.channel.dto import ChannelRequestItem, ParsedChannelRequest
 from services.channel.metrics import ChannelRequestMetrics
 
 
@@ -9,7 +9,10 @@ def _money(value: Decimal) -> str:
     return f"{rounded:,.0f}".replace(",", " ")
 
 
-def rate_lines(parsed: ParsedChannelRequest, metrics: ChannelRequestMetrics) -> list[str]:
+def rate_lines(
+    parsed: ParsedChannelRequest | ChannelRequestItem,
+    metrics: ChannelRequestMetrics,
+) -> list[str]:
     if parsed.rate_value is None:
         return []
     vat = ""

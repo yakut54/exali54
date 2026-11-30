@@ -9,11 +9,7 @@ from services.channel.dto import ParsedChannelRequest
 
 
 def _parsed_to_dict(parsed: ParsedChannelRequest) -> dict:
-    data = asdict(parsed)
-    for key in ("weight_t", "rate_value"):
-        if data[key] is not None:
-            data[key] = str(data[key])
-    return data
+    return asdict(parsed)
 
 
 async def create_channel_request(
@@ -36,7 +32,7 @@ async def create_channel_request(
             user_id,
             parsed.type,
             raw_text,
-            json.dumps(_parsed_to_dict(parsed), ensure_ascii=False),
+            json.dumps(_parsed_to_dict(parsed), ensure_ascii=False, default=str),
             formatted_text,
             metrics.distance_km,
             metrics.is_distance_approx,

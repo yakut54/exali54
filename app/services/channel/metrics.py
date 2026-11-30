@@ -2,7 +2,7 @@ import logging
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 
-from services.channel.dto import ParsedChannelRequest
+from services.channel.dto import ChannelRequestItem, ParsedChannelRequest
 from services.distance import get_road_distance_km
 
 logger = logging.getLogger("max-bot.channel.metrics")
@@ -20,7 +20,9 @@ def _round_rub(value: Decimal) -> Decimal:
     return value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
 
 
-async def calculate_request_metrics(parsed: ParsedChannelRequest) -> ChannelRequestMetrics:
+async def calculate_request_metrics(
+    parsed: ParsedChannelRequest | ChannelRequestItem,
+) -> ChannelRequestMetrics:
     distance_km: int | None = None
     is_distance_approx = False
     if parsed.from_city and parsed.to_city:

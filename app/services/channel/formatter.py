@@ -1,6 +1,7 @@
 import re
 from decimal import Decimal
 
+from services.channel.additional_formatter import format_additional_items
 from services.channel.dto import ParsedChannelRequest
 from services.channel.metrics import ChannelRequestMetrics
 from services.channel.rate_formatter import rate_lines
@@ -44,6 +45,7 @@ def format_channel_request(
     parsed: ParsedChannelRequest,
     metrics: ChannelRequestMetrics,
     phone: str | None,
+    additional_metrics: tuple[ChannelRequestMetrics, ...] = (),
 ) -> str:
     if parsed.type == "transport":
         lines = ["**🚗 ТРАНСПОРТ**"]
@@ -111,12 +113,16 @@ def format_channel_request(
         if parsed.vehicle_requirements:
             lines.append(f"🚛 Требования к ТС: {_safe(parsed.vehicle_requirements)}")
 
-    if parsed.additional_routes:
-        lines.append(f"🧭 Доп. маршруты:\n\n{_safe_block(parsed.additional_routes)}")
-        lines.append("")
     lines.extend(rate_lines(parsed, metrics))
     if parsed.details:
         lines.append(f"ℹ️ Детали: {_safe(parsed.details, limit=1000)}")
+    if parsed.additional_items and additional_metrics:
+        lines.append(
+            "🧭 Доп. маршруты:\n\n"
+            + format_additional_items(parsed.additional_items, additional_metrics)
+        )
+    elif parsed.additional_routes:
+        lines.append(f"🧭 Доп. маршруты:\n\n{_safe_block(parsed.additional_routes)}")
     formatted_phone = format_phone(phone)
     if formatted_phone:
         lines.append("")
