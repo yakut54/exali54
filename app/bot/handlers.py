@@ -38,6 +38,7 @@ from services.admin import (
 )
 from services.channel.admins import can_publish_channel_posts, is_bot_admin, is_channel_admin
 from services.channel.outbox_enqueue import enqueue_channel_request_publication
+from services.channel.outbox_store import set_publication_notification
 from services.channel.publisher import ChannelConfigurationError, channel_request_keyboard_for
 from services.channel.request_flow import (
     PreparedChannelRequest,
@@ -116,8 +117,8 @@ class CallbackCtx:
     async def edit(self, text: str, kb: Keyboard) -> None:
         await edit_or_send(self.chat_id, self.user_id, self.mid, text, kb, self.client)
 
-    async def fresh(self, text: str, kb: Keyboard) -> None:
-        await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
+    async def fresh(self, text: str, kb: Keyboard) -> str | None:
+        return await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
 
 
 @dataclass(frozen=True)
@@ -129,8 +130,8 @@ class MessageCtx:
     client: MaxClient
     revision: int = 0
 
-    async def fresh(self, text: str, kb: Keyboard) -> None:
-        await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
+    async def fresh(self, text: str, kb: Keyboard) -> str | None:
+        return await send_fresh_menu(self.chat_id, self.user_id, text, kb, self.client)
 
 
 async def _cb_home(ctx: CallbackCtx) -> None:
@@ -212,7 +213,13 @@ async def _publish_channel_request_callback(ctx: CallbackCtx, request_id: int) -
     if queued is None:
         await ctx.fresh("⚠️ Эту заявку уже нельзя опубликовать.", back_to_home_keyboard())
     elif queued.status in ("pending", "sending"):
-        await ctx.fresh("⏳ Заявка поставлена в очередь на публикацию.", keep_result_menu_keyboard())
+        message = "⏳ Заявка поставлена в очередь на публикацию."
+        queued_mid = await ctx.fresh(message, [])
+        if queued.outbox_id and queued_mid:
+            try:
+                await set_publication_notification(queued.outbox_id, queued_mid, message)
+            except Exception:
+                logger.exception("Failed to attach notification target for outbox %s", queued.outbox_id)
     elif queued.status in ("sent", "published"):
         reply = "✅ Эта заявка уже опубликована."
         if queued.url:
@@ -400,6 +407,13 @@ async def _handle_admin_channel_post(ctx: MessageCtx) -> None:
 
     if queued.status in ("pending", "sending"):
         reply = "⏳ Пост поставлен в очередь на публикацию."
+        queued_mid = await ctx.fresh(reply, [])
+        if queued.outbox_id and queued_mid:
+            try:
+                await set_publication_notification(queued.outbox_id, queued_mid, reply)
+            except Exception:
+                logger.exception("Failed to attach notification target for outbox %s", queued.outbox_id)
+        return
     elif queued.status in ("sent", "published"):
         reply = "✅ Пост уже опубликован в канале."
         if queued.url:

@@ -81,7 +81,7 @@ async def send_fresh_menu(
     buttons: list[list[dict]],
     max_client: MaxClient,
     direct_uid: int | None = None,
-) -> None:
+) -> str | None:
     st = await get_user_state(user_id)
     if st and (old_mid := st.get("last_mid")) and (old_txt := st.get("last_text")):
         asyncio.create_task(max_client.edit_message(old_mid, old_txt, buttons=[]))
@@ -89,6 +89,8 @@ async def send_fresh_menu(
     new_mid = ((resp.get("message") or {}).get("body") or {}).get("mid") if isinstance(resp, dict) else None
     if isinstance(new_mid, str) and new_mid:
         await save_last_mid(user_id, new_mid, text)
+        return new_mid
+    return None
 
 
 async def edit_or_send(

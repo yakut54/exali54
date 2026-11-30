@@ -14,6 +14,7 @@ from db import (
     recover_stuck_updates,
 )
 from services.channel.outbox import process_next_publication
+from services.channel.outbox_notifications import process_pending_notifications
 from services.channel.outbox_store import recover_expired_publications
 
 logging.basicConfig(
@@ -52,6 +53,7 @@ async def _run_outbox_loop(client: MaxClient) -> None:
             await recover_expired_publications()
             last_recovery = loop.time()
         try:
+            await process_pending_notifications(client)
             processed = await process_next_publication(client)
         except asyncio.CancelledError:
             raise

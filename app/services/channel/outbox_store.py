@@ -49,7 +49,7 @@ async def list_publications(status: str | None = None, limit: int = 50) -> list[
         rows = await conn.fetch(
             """
             SELECT id, idempotency_key, kind, request_id, admin_user_id, status,
-                   attempts, available_at, locked_at, channel_mid, url, last_error,
+                   attempts, available_at, locked_at, channel_mid, url, notify_mid, last_error,
                    created_at, updated_at, sent_at
             FROM channel_publication_outbox
             WHERE ($1::text IS NULL OR status = $1)
@@ -92,6 +92,34 @@ async def recover_expired_publications() -> int:
             """,
         )
     return len(rows)
+
+
+async def set_publication_notification(outbox_id: int, mid: str, text: str) -> None:
+    async with get_db_pool().acquire() as conn:
+        await conn.execute(
+            """
+            UPDATE channel_publication_outbox
+            SET notify_mid = $2, notify_text = $3, updated_at = NOW()
+            WHERE id = $1 AND notified_at IS NULL
+            """,
+            outbox_id,
+            mid,
+            text,
+        )
+
+
+async def list_unnotified_publications(limit: int = 20) -> list[dict]:
+    async with get_db_pool().acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT * FROM channel_publication_outbox
+            WHERE notified_at IS NULL AND status IN ('sent', 'failed', 'uncertain')
+              AND (notify_mid IS NOT NULL OR updated_at < NOW() - INTERVAL '10 seconds')
+            ORDER BY updated_at, id LIMIT $1
+            """,
+            limit,
+        )
+    return [dict(row) for row in rows]
 
 
 async def mark_publication_notified(outbox_id: int) -> None:

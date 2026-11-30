@@ -254,7 +254,7 @@ docker compose run --rm --no-deps bot python outbox_cli.py resolve-sent <outbox_
 docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbox_id>
 ```
 
-`uncertain` нельзя автоматически переводить в `pending`: сначала оператор проверяет канал.
+`uncertain` нельзя автоматически переводить в `pending`: сначала оператор проверяет канал. Сообщение «поставлено в очередь» не содержит кнопок; worker редактирует его же в итоговый результат. Если edit невозможен, отправляется fallback и старые кнопки очищаются.
 
 ---
 
