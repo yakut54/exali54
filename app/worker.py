@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 
 from bot.handlers import handle_update
@@ -31,7 +32,10 @@ async def run_worker() -> None:
                 await asyncio.sleep(0.5)
                 continue
             try:
-                await handle_update(update["payload"], client)
+                payload = update["payload"]
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                await handle_update(payload, client)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

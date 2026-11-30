@@ -199,10 +199,24 @@ CREATE TABLE IF NOT EXISTS route_cache (
 """
 
 
+async def _init_connection(conn: asyncpg.Connection) -> None:
+    await conn.set_type_codec(
+        "jsonb",
+        schema="pg_catalog",
+        encoder=json.dumps,
+        decoder=json.loads,
+    )
+
+
 async def init_db_pool() -> asyncpg.Pool:
     global _pool
     if _pool is None:
-        _pool = await asyncpg.create_pool(dsn=settings.DATABASE_URL, min_size=1, max_size=10)
+        _pool = await asyncpg.create_pool(
+            dsn=settings.DATABASE_URL,
+            min_size=1,
+            max_size=10,
+            init=_init_connection,
+        )
         async with _pool.acquire() as conn:
             await conn.execute("SELECT pg_advisory_lock(7342901)")
             try:
