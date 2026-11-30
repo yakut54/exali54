@@ -33,7 +33,8 @@ GitHub Actions проверяет:
 - webhook auth, body limits и rate limits;
 - SSRF, media limits и upload token;
 - phone masking и redaction;
-- worker heartbeat и health endpoints.
+- worker heartbeat и health endpoints;
+- retention dry-run/apply, backup gate, dedup, FK guards и `expire-fsm`.
 
 ## Ручная приёмка
 

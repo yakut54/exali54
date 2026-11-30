@@ -20,7 +20,8 @@ async def set_user_state(
                 SET state = EXCLUDED.state,
                     channel_request_id = CASE WHEN EXCLUDED.state = 'idle' THEN NULL ELSE EXCLUDED.channel_request_id END,
                     context = CASE WHEN EXCLUDED.state = 'idle' THEN '{}'::jsonb ELSE EXCLUDED.context END,
-                    revision = user_states.revision + 1
+                    revision = user_states.revision + 1,
+                    updated_at = NOW()
             RETURNING revision
             """,
             user_id,
@@ -60,7 +61,8 @@ async def save_last_mid(user_id: int, mid: str | None, text: str | None = None) 
             VALUES ($1, 'idle', $2, $3)
             ON CONFLICT (user_id) DO UPDATE
                 SET last_mid = EXCLUDED.last_mid,
-                    last_text = EXCLUDED.last_text
+                    last_text = EXCLUDED.last_text,
+                    updated_at = NOW()
             """,
             user_id,
             mid,

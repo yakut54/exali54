@@ -187,7 +187,7 @@ docker compose up -d --build
 cd ~/exali54 && git pull && docker compose --profile tools run --rm --build migrate && docker compose up -d --build && docker compose ps && docker compose run --rm --no-deps bot alembic current
 ```
 
-Текущая head-ревизия: `0004_security_limits`.
+Текущая head-ревизия: `0005_retention_support`.
 
 ---
 
@@ -314,6 +314,7 @@ docker compose run --rm --no-deps bot python outbox_cli.py resolve-absent <outbo
 | `channel_admins` | Кэш админов канала |
 | `channel_admin_sync` | Состояние синхронизации админов |
 | `inbox_updates` | Durable входящие updates |
+| `inbox_dedup_keys` | Отдельное хранение webhook idempotency-ключей |
 | `route_cache` | Кэш расстояний |
 | `rate_limits` | DB-backed rate limits |
 | `alembic_version` | Текущая ревизия схемы |
@@ -329,6 +330,91 @@ docker compose run --rm --no-deps bot alembic heads
 ```
 
 Перед миграцией делай backup PostgreSQL. Baseline-миграция `0001` не поддерживает downgrade, чтобы исключить случайное удаление данных.
+
+---
+
+## Retention
+
+Cleanup не запускается при старте `bot` или `worker`. Это отдельная операция с dry-run по умолчанию и обязательным `--backup-id` для `--apply`.
+
+### Стартовые сроки
+
+| Данные | Срок |
+|---|---:|
+| Inbox `done`: scrub / delete | 1 / 7 дней |
+| Inbox `failed`: scrub / delete | 30 / 90 дней |
+| Dedup-ключи | 400 дней |
+| Outbox `sent`: scrub / delete | 30 / 365 дней |
+| Outbox `failed`: delete | 90 дней |
+| Черновики заявок: scrub / delete | 7 / 30 дней |
+| Опубликованные заявки: scrub / delete | 90 / 730 дней |
+| Audit-посты: delete | 1095 дней |
+| Idle FSM: scrub / delete | 30 / 180 дней |
+| Неактивные пользователи | 365 дней |
+| Route cache | 30 дней |
+
+Сроки настраиваются через `RETENTION_*` в `.env`.
+
+### Backup
+
+```bash
+mkdir -p backups
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+docker compose exec -T db sh -lc 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "backups/botdb-$stamp.dump"
+sha256sum "backups/botdb-$stamp.dump"
+```
+
+### Stats и dry-run
+
+```bash
+docker compose run --rm --no-deps bot python retention_cli.py stats --json
+docker compose run --rm --no-deps bot python retention_cli.py cleanup --dry-run --batch-size 500 --json
+```
+
+Dry-run работает в `READ ONLY` транзакции и не меняет данные.
+
+### Apply
+
+```bash
+docker compose run --rm --no-deps bot python retention_cli.py cleanup \
+  --apply --backup-id bkp-20261130T120000Z \
+  --batch-size 500 --max-batches 20 --json
+```
+
+Без `--backup-id` команда завершится ошибкой до первого `UPDATE/DELETE`.
+
+Частичный запуск:
+
+```bash
+docker compose run --rm --no-deps bot python retention_cli.py cleanup \
+  --apply --backup-id bkp-20261130T120000Z \
+  --only inbox,outbox,requests --batch-size 500 --json
+```
+
+### Защищённые данные
+
+Автоматически не удаляются:
+
+- `pending`, `processing` inbox;
+- `pending`, `sending`, `uncertain` outbox;
+- `publishing` заявки;
+- активные FSM;
+- unnotified terminal outbox;
+- sent outbox без audit-поста;
+- пользователи с любыми оставшимися ссылками;
+- `ADMIN_USER_ID`.
+
+Если активный inbox имеет `user_id IS NULL`, cleanup пользователей и idle FSM блокируется глобально.
+
+### Ручное завершение заброшенного FSM
+
+```bash
+docker compose run --rm --no-deps bot python retention_cli.py expire-fsm \
+  --user-id 123456789 --expected-revision 7 \
+  --reason-code incident-2026-11-30 --confirm
+```
+
+Команда проверяет revision и отсутствие активного inbox, переводит состояние в `idle` и очищает `context`, `last_mid`, `last_text`.
 
 ---
 
@@ -460,6 +546,7 @@ docker compose exec -T bot python -m unittest discover -s tests -v
 - Сейчас worker один; горизонтальное масштабирование потребует распределённого channel rate limiter.
 - При появлении новых CDN-доменов MAX нужно обновить `MEDIA_ALLOWED_HOSTS`.
 - Старые сохранённые черновики не переписываются автоматически — их нужно отправить заново.
+- Retention удаляет данные только из PostgreSQL; сообщения MAX, внешние uploads, логи и backup требуют отдельных политик.
 - Расстояние опционально и зависит от DaData/OSRM.
 - Модерация, оплата и подписки в текущий scope не входят.
 

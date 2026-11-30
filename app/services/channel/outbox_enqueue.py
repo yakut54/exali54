@@ -118,7 +118,7 @@ async def enqueue_admin_publication(
             await conn.execute(
                 """
                     UPDATE user_states SET state = 'idle', context = '{}'::jsonb,
-                        revision = revision + 1
+                        revision = revision + 1, updated_at = NOW()
                     WHERE user_id = $1 AND revision = $2
                     """,
                 admin_user_id,

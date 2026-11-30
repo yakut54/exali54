@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
 
+from bot.parsing.updates import extract_user_id
 from bot.transport.client import MaxClient
 from config import settings
 from db import close_db_pool, enqueue_update, get_db_pool, init_db_pool
@@ -124,7 +125,10 @@ async def webhook(request: Request):
     if not validate_update(payload):
         return {"ok": True, "ignored": True}
     key = update_key(payload)
-    if not await enqueue_update(key, payload):
+    user_id = extract_user_id(payload)
+    if user_id is not None and user_id <= 0:
+        user_id = None
+    if not await enqueue_update(key, payload, user_id=user_id):
         logger.info("Duplicate webhook ignored: %s", key[:16])
         return {"ok": True, "duplicate": True}
     logger.info("Webhook enqueued: %s", key[:16])
