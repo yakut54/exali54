@@ -31,14 +31,13 @@ def _prepare_image(image_bytes: bytes, index: int) -> tuple[bytes, str]:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(image_bytes)) as image:
                 image_format = (image.format or "").upper()
-                if image_format not in {"JPEG", "JPG", "PNG", "GIF", "BMP", "TIFF"}:
+                if image_format not in {"JPEG", "JPG", "PNG", "GIF", "BMP", "TIFF", "WEBP", "AVIF"}:
                     raise MediaValidationError("Unsupported image format")
                 if image.width * image.height > settings.MEDIA_MAX_PIXELS:
                     raise MediaValidationError("Image resolution is too large")
-                if getattr(image, "n_frames", 1) > 1:
-                    raise MediaValidationError("Animated images are not supported")
                 image.verify()
             with Image.open(io.BytesIO(image_bytes)) as image:
+                image.seek(0)
                 normalized = ImageOps.exif_transpose(image).convert("RGB")
                 output = io.BytesIO()
                 normalized.save(output, format="JPEG", quality=85, optimize=True)

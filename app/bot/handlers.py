@@ -444,8 +444,13 @@ async def _handle_channel_request_edit(ctx: MessageCtx, state: dict) -> None:
             ctx.mid or uuid4().hex,
             ctx.client,
         )
-    except MediaValidationError:
-        await ctx.fresh("⚠️ Не удалось обработать фото. Пришли заявку ещё раз.", back_to_home_keyboard())
+    except MediaValidationError as exc:
+        logger.warning("Failed to stage media for request %s: %s", request_id, exc)
+        await ctx.fresh(
+            "⚠️ Не удалось обработать фото. Подойдут JPEG, PNG, WebP, AVIF или GIF до 10 МБ. "
+            "Пришли заявку ещё раз.",
+            back_to_home_keyboard(),
+        )
         return
     if request["status"] == "published":
         revision = await prepare_pending_edit(
